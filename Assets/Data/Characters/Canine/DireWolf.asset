@@ -16,9 +16,14 @@ MonoBehaviour:
   flavorText: "\uC77C\uBC18 \uB291\uB300\uBCF4\uB2E4 \uD6E8\uC52C \uD06C\uACE0 \uC0AC\uB098\uC6B4 \uACE0\uB300 \uB291\uB300\uC885."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 36418511093713130, guid: dbd5421d896d9c24bba87b6618022a51, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  proceduralBirdFlight: 0
+  isFlying: 0
+  serpentFlightHeight: 0
+  walkGroundSpeed: 0.5433173
   rarity: 2
   stats:
-    attackPower: 50
+    attackPower: 100
     attackSpeed: 1.1
     criticalMultiplier: 1.5
     attackRange: 2.5
@@ -30,9 +35,11 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
   passiveSkill:
     skillName: 
     description: 
@@ -40,12 +47,14 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 381636de24dff434ba1905333cc0c1c6, type: 2}
-    - {fileID: 11400000, guid: 381636de24dff434ba1905333cc0c1c6, type: 2}
+    - {fileID: 11400000, guid: f046f2f0d74da074689ddbe39e456e1c, type: 2}
     goldCost: 100
     gemCost: 0

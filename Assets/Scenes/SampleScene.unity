@@ -211,68 +211,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &2138412813
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 2138412815}
-  - component: {fileID: 2138412814}
-  m_Layer: 0
-  m_Name: GameBootstrap
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &2138412814
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2138412813}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f6e82ea3356c40d69c622237567e8a01, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::MRD.Game.GameBootstrap
-  waveConfig: {fileID: 0}
-  lineMonsterTemplate: {fileID: 0}
-  bossTemplate: {fileID: 0}
-  raidBossTemplate: {fileID: 0}
-  starterRoster: []
-  characterDatabase: {fileID: 0}
-  goldSummonTable: {fileID: 0}
-  gemBasicSummonTable: {fileID: 0}
-  gemMidSummonTable: {fileID: 0}
-  gemAdvancedSummonTable: {fileID: 0}
-  fusionTestTarget: {fileID: 0}
-  gridWidth: 10
-  gridHeight: 6
-  gridCellSize: 1.5
-  patrolHalfWidth: 14
-  patrolHalfDepth: 12
-  patrolCenterX: 0
-  patrolCenterZ: 3
---- !u!4 &2138412815
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2138412813}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -400,6 +338,67 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
+--- !u!1 &2138412813
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2138412815}
+  - component: {fileID: 2138412814}
+  m_Layer: 0
+  m_Name: GameBootstrap
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &2138412814
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2138412813}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f6e82ea3356c40d69c622237567e8a01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MRD.Game.GameBootstrap
+  waveConfig: {fileID: 0}
+  lineMonsterTemplate: {fileID: 0}
+  bossTemplate: {fileID: 0}
+  raidBossTemplate: {fileID: 0}
+  starterRoster: []
+  characterDatabase: {fileID: 0}
+  goldSummonTable: {fileID: 0}
+  gemBasicSummonTable: {fileID: 0}
+  gemMidSummonTable: {fileID: 0}
+  gemAdvancedSummonTable: {fileID: 0}
+  gridWidth: 10
+  gridHeight: 6
+  gridCellSize: 1.5
+  patrolHalfWidth: 14
+  patrolHalfDepth: 12
+  patrolCenterX: 0
+  patrolCenterZ: 3
+--- !u!4 &2138412815
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2138412813}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

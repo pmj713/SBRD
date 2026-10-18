@@ -24,6 +24,8 @@ namespace MRD.Wave
         public int AliveMonsterCount => _activeMonsters.Count;
         public int TotalRounds => config != null ? config.totalRounds : 0;
         public int MaxAliveMonsters => config != null ? config.maxAliveMonsters : 0;
+        public float RoundTimeRemaining => Mathf.Max(0f, _roundDuration - _roundTimer);
+        public WaveConfig Config => config;
         public bool IsGameOver { get; private set; }
         public bool IsAllRoundsCleared { get; private set; }
 
@@ -38,7 +40,6 @@ namespace MRD.Wave
 
         private float _roundTimer;
         private float _roundDuration;
-        private float _spawnInterval;
         private float _spawnTimer;
         private int _spawnedThisRound;
         private bool _isRunning;
@@ -75,20 +76,39 @@ namespace MRD.Wave
             if (!_isRunning) return;
 
             TickSpawn(deltaTime);
+            if (!_isRunning) return;
 
             _roundTimer += deltaTime;
-            if (_roundTimer >= _roundDuration)
+            // 마지막 필수 클리어 라운드는 필드의 몬스터를 다 잡는 즉시 승리 처리한다 (타이머 끝까지 기다리지 않음).
+            bool finalCleared = IsFinalMandatoryRound(CurrentRound) && _spawnedThisRound >= config.monstersPerRound
+                && _activeMonsters.Count == 0;
+            if (_roundTimer >= _roundDuration || finalCleared)
                 AdvanceRound();
         }
+
+        /// <summary>처치 골드. 스폰된 라운드가 높을수록 MonsterData.goldReward에서 선형으로 늘어난다.</summary>
+        public int GetGoldReward(EnemyUnit monster)
+        {
+            // 처치 직후엔 오브젝트가 이미 파괴된 상태(에디터에선 즉시 파괴)일 수 있어 Unity의 == null 대신 참조만 확인한다.
+            if (ReferenceEquals(monster, null) || monster.Source == null) return 0;
+            float growth = config != null ? config.goldRewardGrowthPerRound : 0f;
+            float step = config != null ? config.GetGoldStepMultiplier(monster.SpawnRound) : 1f;
+            return Mathf.RoundToInt(monster.Source.goldReward * (1f + growth * Mathf.Max(0, monster.SpawnRound - 1)) * step);
+        }
+
+        // 인스펙터에서 플레이 중에 바꿔도 바로 반영되도록 매번 config에서 읽는다.
+        private float CurrentSpawnInterval =>
+            config.spawnInterval > 0f ? config.spawnInterval : _roundDuration / Mathf.Max(1, config.monstersPerRound);
 
         private void TickSpawn(float deltaTime)
         {
             if (_spawnedThisRound >= config.monstersPerRound) return;
 
             _spawnTimer += deltaTime;
-            while (_spawnTimer >= _spawnInterval && _spawnedThisRound < config.monstersPerRound)
+            float interval = Mathf.Max(0.01f, CurrentSpawnInterval);
+            while (_spawnTimer >= interval && _spawnedThisRound < config.monstersPerRound)
             {
-                _spawnTimer -= _spawnInterval;
+                _spawnTimer -= interval;
                 SpawnMonster(lineMonsterTemplate);
                 _spawnedThisRound++;
                 if (!_isRunning) return; // 스폰 도중 최대 생존 마릿수 초과로 게임오버가 났으면 더 스폰하지 않는다
@@ -118,7 +138,10 @@ namespace MRD.Wave
         {
             if (IsMandatoryClearRound(CurrentRound))
             {
-                bool cleared = _currentRoundMonsters.TrueForAll(m => m.IsDead);
+                // 마지막 라운드는 그 라운드 몬스터뿐 아니라 필드에 남은 몬스터까지 전부 잡아야 클리어다.
+                bool cleared = IsFinalMandatoryRound(CurrentRound)
+                    ? _activeMonsters.Count == 0
+                    : _currentRoundMonsters.TrueForAll(m => m.IsDead);
                 if (!cleared)
                 {
                     TriggerGameOver($"{CurrentRound}라운드 필수 클리어 실패");
@@ -146,8 +169,10 @@ namespace MRD.Wave
             _spawnedThisRound = 0;
             _currentRoundMonsters.Clear();
 
-            _roundDuration = round <= config.earlyRoundThreshold ? config.earlyRoundDuration : config.lateRoundDuration;
-            _spawnInterval = _roundDuration / Mathf.Max(1, config.monstersPerRound);
+            _roundDuration = config.GetRoundDuration(round);
+            // 스폰 간격을 길게 잡아서 라운드 안에 다 못 나오는 경우엔, 다 나올 때까지 라운드를 늘린다.
+            if (config.spawnInterval > 0f)
+                _roundDuration = Mathf.Max(_roundDuration, config.spawnInterval * config.monstersPerRound);
 
             bool isLeftBoss = config.leftBossInterval > 0 && round % config.leftBossInterval == 0;
             bool isRightBoss = config.rightBossOffset > 0 && round % 10 == config.rightBossOffset;
@@ -165,6 +190,8 @@ namespace MRD.Wave
                 if (r == round) return true;
             return false;
         }
+
+        private bool IsFinalMandatoryRound(int round) => round == config.totalRounds && IsMandatoryClearRound(round);
 
         private void HandleMonsterDeath(EnemyUnit monster)
         {

@@ -13,6 +13,26 @@ namespace MRD.Control
         [SerializeField, Range(0.4f, 2f)] private float waveLength = 0.9f;
         [SerializeField, Min(1f)] private float turnSpeed = 220f;
 
+        [Header("비행 (용) - 둘 다 0이면 바닥을 기는 뱀")]
+        [SerializeField, Min(0f)] private float hoverHeight;
+        [SerializeField, Min(0f)] private float flightWaveHeight;
+        [SerializeField, Min(0.1f)] private float flightWaveCycles = 1.5f; // 몸 전체에 걸리는 물결 수
+        [SerializeField, Min(0f)] private float flightWaveSpeed = 0.8f;    // 초당 물결 주기 (멈춰 있어도 일렁인다)
+        private float _flightPhase;
+        private float[] _flightOffsets;
+
+        private bool IsFlying => hoverHeight > 0f || flightWaveHeight > 0f;
+
+        /// <summary>바닥에서 떠서, 머리에서 꼬리로 위아래 물결이 흘러가며 나는 용처럼 움직인다.</summary>
+        public void EnableFlight(float hover, float waveHeight, float waveCycles = 1.5f, float waveSpeed = 0.8f)
+        {
+            hoverHeight = Mathf.Max(0f, hover);
+            flightWaveHeight = Mathf.Max(0f, waveHeight);
+            flightWaveCycles = Mathf.Max(0.1f, waveCycles);
+            flightWaveSpeed = Mathf.Max(0f, waveSpeed);
+            if (_initialized) BuildPose();
+        }
+
         private readonly List<Vector3> _trail = new List<Vector3>();
         private Transform _root;
         private float[] _distances;
@@ -125,6 +145,8 @@ namespace MRD.Control
                 return;
             }
 
+            if (IsFlying) _flightPhase = Mathf.Repeat(_flightPhase + deltaTime * flightWaveSpeed * Mathf.PI * 2f, Mathf.PI * 2f);
+
             var displacement = _root.position - _lastRootPosition;
             float distance = new Vector2(displacement.x, displacement.z).magnitude;
             if (displacement.magnitude > Mathf.Max(5f, _length * 2f))
@@ -200,12 +222,23 @@ namespace MRD.Control
                     _pose[i].y = _root.position.y;
                 }
             }
+            // 비행 중이면 몸 위치마다 머리에서 꼬리로 흘러가는 위아래 물결 높이를 더한다.
+            if (IsFlying)
+            {
+                if (_flightOffsets == null || _flightOffsets.Length != bones.Length) _flightOffsets = new float[bones.Length];
+                for (int i = 0; i < bones.Length; i++)
+                    _flightOffsets[i] = hoverHeight + flightWaveHeight *
+                        Mathf.Sin(_flightPhase - _distances[i] / _length * flightWaveCycles * Mathf.PI * 2f);
+            }
+
             for (int i = 0; i < bones.Length; i++)
             {
-                var direction = _pose[Mathf.Max(0, i - 1)] - _pose[Mathf.Min(bones.Length - 1, i + 1)];
-                direction.y = 0f;
+                int prev = Mathf.Max(0, i - 1), next = Mathf.Min(bones.Length - 1, i + 1);
+                var direction = _pose[prev] - _pose[next];
+                direction.y = IsFlying ? _flightOffsets[prev] - _flightOffsets[next] : 0f; // 비행 중엔 물결 기울기만큼 몸을 숙이고 든다
+                if (direction.sqrMagnitude < 0.000001f) direction = _root.forward;
                 _rotations[i] = Quaternion.LookRotation(direction, Vector3.up) * _bindRotations[i];
-                _pose[i].y += _heights[i];
+                _pose[i].y += _heights[i] + (IsFlying ? _flightOffsets[i] : 0f);
             }
             ApplyPose();
         }

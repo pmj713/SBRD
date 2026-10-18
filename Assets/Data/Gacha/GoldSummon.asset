@@ -17,6 +17,4 @@ MonoBehaviour:
   cost: 100
   weights:
   - rarity: 0
-    weight: 70
-  - rarity: 1
-    weight: 30
+    weight: 100

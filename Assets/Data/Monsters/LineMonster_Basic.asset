@@ -13,9 +13,10 @@ MonoBehaviour:
   m_Name: LineMonster_Basic
   m_EditorClassIdentifier: 
   monsterName: "\uD558\uAE09 \uB9C8\uC218"
-  baseHealth: 100
-  baseArmor: 0
-  healthGrowthPerRound: 1.05
-  moveSpeed: 2
-  goldReward: 5
+  baseHealth: 40
+  baseArmor: 5
+  healthGrowthPerRound: 1.061
+  armorGrowthPerRound: 2.5
+  moveSpeed: 3
+  goldReward: 3
   isBoss: 0

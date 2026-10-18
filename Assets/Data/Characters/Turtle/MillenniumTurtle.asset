@@ -16,9 +16,15 @@ MonoBehaviour:
   flavorText: "\uCC9C \uB144\uC744 \uB118\uAC8C \uC0B0 \uAC70\uBD81. \uB4F1\uAECD\uC9C8\uC5D0 \uBCC4\uC790\uB9AC\uAC00 \uC0C8\uACA8\uC838 \uC788\uB2E4."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 4896246702727089338, guid: be1e8fa40522e0a47a32221ee9fa233f, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  proceduralBirdFlight: 0
+  isFlying: 0
+  serpentFlightHeight: 0
+  walkGroundSpeed: 0.6307481
+  attackStyle: 6
   rarity: 3
   stats:
-    attackPower: 85
+    attackPower: 280
     attackSpeed: 1.15
     criticalMultiplier: 1.6
     attackRange: 2.5
@@ -30,23 +36,29 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0, g: 0, b: 0, a: 0}
   passiveSkill:
-    skillName: 
-    description: 
-    skillType: 1
+    skillName: "\uC138\uC6D4\uC758 \uBB34\uAC8C"
+    description: "\uCC9C \uB144\uC758 \uC138\uC6D4\uC774 \uB0B4\uB9AC\uB204\uB974\uB4EF \uC8FC\uBCC0 \uC801\uB4E4\uC758 \uAC78\uC74C\uC744 \uBB34\uAC81\uAC8C \uB9CC\uB4E0\uB2E4."
+    skillType: 2
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
-    triggerChancePercent: 0
-    triggerEffectType: 0
-    triggerEffectValue: 0
+    activeSingleTarget: 0
+    triggerChancePercent: 25
+    triggerEffectType: 3
+    triggerEffectValue: 40
+    debuffDuration: 3
+    effectColor: {r: 0.3, g: 1, b: 0.85, a: 1}
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: bd7ecb16525748f4da10184344f8fcc6, type: 2}
-    - {fileID: 11400000, guid: bd7ecb16525748f4da10184344f8fcc6, type: 2}
-    - {fileID: 11400000, guid: bd7ecb16525748f4da10184344f8fcc6, type: 2}
+    - {fileID: 11400000, guid: fd04a772ddc05c24f9ab0719baf4709e, type: 2}
+    - {fileID: 11400000, guid: 7fa2a53294b7b9e4187e545d48aab2d8, type: 2}
     goldCost: 200
     gemCost: 0

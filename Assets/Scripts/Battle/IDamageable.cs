@@ -21,10 +21,16 @@ namespace MRD.Battle
         void TakePhysicalDamage(float rawDamage);
         void TakeTrueDamage(float rawDamage);
 
-        /// <summary>방어력을 amount만큼 깎는다 (누적된다 - 여러 번 맞을수록 계속 낮아진다).</summary>
-        void ReduceArmor(float amount);
+        // 디버프는 sourceId(스킬 이름)별로 따로 관리한다: 같은 스킬은 겹치지 않고(더 센 값/더 긴 시간으로 갱신),
+        // 서로 다른 스킬끼리는 겹친다.
 
-        /// <summary>duration초 동안 이동을 멈춘다. 이미 스턴 중이면 더 긴 쪽으로 갱신한다(중첩 누적 아님).</summary>
-        void ApplyStun(float duration);
+        /// <summary>duration초 동안 방어력을 percent%만큼 낮춘다. 다른 스킬의 감소율과는 더해진다 (최대 100%).</summary>
+        void ApplyArmorShred(string sourceId, float percent, float duration);
+
+        /// <summary>duration초 동안 이동을 멈춘다.</summary>
+        void ApplyStun(string sourceId, float duration);
+
+        /// <summary>duration초 동안 이동 속도를 percent%만큼 낮춘다. 다른 스킬의 둔화와는 더해진다 (최대 70%).</summary>
+        void ApplySlow(string sourceId, float percent, float duration);
     }
 }

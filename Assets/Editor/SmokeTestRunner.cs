@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEditor;
 using MRD.Data;
@@ -7,6 +8,7 @@ using MRD.Wave;
 using MRD.Game;
 using MRD.Gacha;
 using MRD.Control;
+using MRD.UI;
 using UnityEditor.SceneManagement;
 
 namespace MRD.EditorTools
@@ -74,7 +76,26 @@ namespace MRD.EditorTools
             ok &= CheckSummonAutoPlaceAndSell();
             ok &= CheckFuseRemovesFieldMaterials();
             ok &= CheckSelectionMath();
+            ok &= CheckMultiSelectionUnitList();
             ok &= CheckUnitMover();
+            ok &= CheckMovingUnitDoesNotPushStationary();
+            ok &= CheckSingleVsAreaActiveSkill();
+            ok &= CheckDebuffStackingRules();
+            ok &= CheckDebuffSkillsAreArea();
+            ok &= CheckUniquePassivesAndMonsterArmor();
+            ok &= CheckWalkAnimationMatchesMoveSpeed();
+            ok &= CheckTestLegendSummon();
+            ok &= CheckFusionShortageMessage();
+            ok &= CheckSkillEffects();
+            ok &= CheckAttackMotion();
+            ok &= CheckHiddenAttackMotions();
+            ok &= CheckSkillCastMotions();
+            ok &= CheckActiveSkillWaitsForMonsters();
+            ok &= CheckSignatureSkillEffects();
+            ok &= CheckGameAudio();
+            ok &= CheckFlyingUnitsIgnoreGroundUnits();
+            ok &= CheckUnitStorage();
+            ok &= CheckSellValueByInvestment();
             ok &= CheckRaidPortalTeleport();
             ok &= CheckRaidBossDeathGrantsGemsAndRespawns();
             // 씬을 다시 로드하면 그 전에 로드해둔 CharacterData 참조가 무효화될 수 있으니 항상 마지막에 실행한다.
@@ -245,13 +266,16 @@ namespace MRD.EditorTools
                 float mitigation = 100f / (100f + dummyMonster.baseArmor);
                 float maxNoTriggerDamage = tigerUnit.EffectiveStats.attackPower * mitigation * tigerUnit.EffectiveStats.criticalMultiplier;
 
+                // 백호의 트리거는 스턴이라 데미지로는 알 수 없다 -> 대상이 스턴 상태가 됐는지로 확인한다
+                // (에디터에선 EnemyUnit.Update가 돌지 않아 스턴이 풀리지 않는다).
+                // 다른 효과(추가 피해)로 바뀌어도 잡히도록 최대 평타 데미지를 넘는지도 함께 본다.
                 bool triggerObserved = false;
                 for (int i = 0; i < 200; i++)
                 {
                     float before = dummyUnit.CurrentHealth;
                     manager.ProcessAttack(tigerUnit);
                     float damage = before - dummyUnit.CurrentHealth;
-                    if (damage > maxNoTriggerDamage + 1f)
+                    if (dummyUnit.IsStunned || damage > maxNoTriggerDamage + 1f)
                     {
                         triggerObserved = true;
                         break;
@@ -406,12 +430,52 @@ namespace MRD.EditorTools
             fastBoss.goldReward = 10;
             fastBoss.isBoss = true;
 
+            ok &= CheckGoldRewardGrowsWithRound();
             ok &= CheckWaveProgressionAndBossRounds(fastMonster);
             ok &= CheckWaveMaxAliveMonstersGameOver(fastMonster);
             ok &= CheckWaveMandatoryClearFailure(fastMonster);
 
             Object.DestroyImmediate(fastMonster);
             Object.DestroyImmediate(fastBoss);
+
+            return ok;
+        }
+
+        // 쉬움 난이도 설정대로 라운드가 높을수록 처치 골드가 늘어나는지 확인한다.
+        private static bool CheckGoldRewardGrowsWithRound()
+        {
+            var easy = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/Wave/EasyWaveConfig.asset");
+            var line = AssetDatabase.LoadAssetAtPath<MonsterData>("Assets/Data/Monsters/LineMonster_Basic.asset");
+            bool ok = LogAndCheck("EasyWaveConfig 로드", easy != null, (easy != null).ToString());
+            if (easy == null || line == null) return ok;
+
+            ok &= LogAndCheck("쉬움 난이도 40라운드", easy.totalRounds == 40, easy.totalRounds.ToString());
+
+            var go = new GameObject("SmokeTest_GoldGrowth");
+            try
+            {
+                var spawner = go.AddComponent<WaveSpawner>();
+                spawner.Configure(easy, line, null, null);
+
+                int Reward(int round)
+                {
+                    var enemyGo = new GameObject("SmokeTest_GoldGrowth_Enemy");
+                    enemyGo.transform.SetParent(go.transform);
+                    var enemy = enemyGo.AddComponent<EnemyUnit>();
+                    enemy.Initialize(line, round);
+                    return spawner.GetGoldReward(enemy);
+                }
+
+                int r1 = Reward(1), r20 = Reward(20), r40 = Reward(40);
+                ok &= LogAndCheck("1라운드 처치 골드 = 기본값", r1 == line.goldReward, r1.ToString());
+                ok &= LogAndCheck("라운드가 오를수록 처치 골드 증가 (1 < 20 < 40)", r1 < r20 && r20 < r40, $"{r1} / {r20} / {r40}");
+                int r10 = Reward(10), r11 = Reward(11);
+                ok &= LogAndCheck("10라운드마다 처치 골드가 크게 뛴다 (11라운드 >= 10라운드 x1.8)", r11 >= r10 * 1.8f, $"{r10} -> {r11}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
 
             return ok;
         }
@@ -568,8 +632,9 @@ namespace MRD.EditorTools
                 float healthBefore = enemy.CurrentHealth;
                 manager.ProcessAttack(werewolfUnit);
                 float damage = healthBefore - enemy.CurrentHealth;
-                float minDamage = werewolfData.stats.attackPower;
-                float maxDamage = werewolfData.stats.attackPower * werewolfData.stats.criticalMultiplier;
+                // 몬스터 체력이 한 방보다 낮으면 남은 체력만큼만 깎이므로 기대 범위도 체력으로 잘라준다.
+                float minDamage = Mathf.Min(werewolfData.stats.attackPower, healthBefore);
+                float maxDamage = Mathf.Min(werewolfData.stats.attackPower * werewolfData.stats.criticalMultiplier, healthBefore);
                 ok &= LogAndCheck("BattleUnit -> EnemyUnit 평타 데미지 범위 내",
                     damage >= minDamage - 0.01f && damage <= maxDamage + 0.01f, damage.ToString());
 
@@ -974,6 +1039,1117 @@ namespace MRD.EditorTools
             return ok;
         }
 
+        // 이동 중인 유닛이 멈춘 유닛과 부딪혀도 멈춘 유닛은 밀리지 않고, 이동 중인 유닛이 옆으로 돌아서 목적지에 가는지,
+        // 목적지를 멈춘 유닛이 차지하고 있으면 계속 비비지 않고 그 앞에서 멈추는지 검증한다.
+        // (에디터에선 OnEnable/Update가 돌지 않아 등록과 프레임 처리를 리플렉션으로 직접 호출한다.)
+        private static bool CheckMovingUnitDoesNotPushStationary()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var onEnable = typeof(UnitMover).GetMethod("OnEnable", flags);
+            var onDisable = typeof(UnitMover).GetMethod("OnDisable", flags);
+            var resolve = typeof(UnitMover).GetMethod("ResolveOverlap", flags);
+            var blockedState = typeof(UnitMover).GetMethod("UpdateBlockedState", flags);
+
+            var stationaryGo = new GameObject("SmokeTest_Push_Stationary");
+            var movingGo = new GameObject("SmokeTest_Push_Moving");
+            var stationary = stationaryGo.AddComponent<UnitMover>();
+            var moving = movingGo.AddComponent<UnitMover>();
+            bool ok = true;
+            try
+            {
+                onEnable.Invoke(stationary, null);
+                onEnable.Invoke(moving, null);
+                moving.SetMoveSpeed(5f);
+
+                void Frame()
+                {
+                    const float dt = 1f / 60f;
+                    stationary.Tick(dt);
+                    moving.Tick(dt);
+                    bool sBlocked = (bool)resolve.Invoke(stationary, null);
+                    blockedState.Invoke(stationary, new object[] { sBlocked, dt });
+                    bool mBlocked = (bool)resolve.Invoke(moving, null);
+                    blockedState.Invoke(moving, new object[] { mBlocked, dt });
+                }
+
+                // 1) 정면으로 지나가기: 멈춘 유닛(원점)을 관통하는 직선 경로
+                stationaryGo.transform.position = Vector3.zero;
+                movingGo.transform.position = new Vector3(-4f, 0f, 0f);
+                var destination = new Vector3(4f, 0f, 0f);
+                moving.MoveTo(destination);
+                float minDistance = float.MaxValue;
+                for (int i = 0; i < 600 && moving.IsMoving; i++)
+                {
+                    Frame();
+                    minDistance = Mathf.Min(minDistance, Vector3.Distance(movingGo.transform.position, stationaryGo.transform.position));
+                }
+                ok &= LogAndCheck("부딪혀도 멈춘 유닛은 제자리 (밀리지 않음)", stationaryGo.transform.position == Vector3.zero,
+                    stationaryGo.transform.position.ToString("F3"));
+                ok &= LogAndCheck("이동 중인 유닛은 돌아서 목적지에 도착", !moving.IsMoving &&
+                    Vector3.Distance(movingGo.transform.position, destination) < 0.05f, movingGo.transform.position.ToString("F2"));
+                ok &= LogAndCheck("지나가는 동안 서로 겹치지 않음", minDistance > UnitMover.SeparationDistance - 0.15f, minDistance.ToString("F2"));
+
+                // 2) 목적지를 멈춘 유닛이 차지하고 있는 경우: 그 앞에서 포기하고 멈춘다
+                movingGo.transform.position = new Vector3(-4f, 0f, 0f);
+                moving.MoveTo(Vector3.zero);
+                int frames = 0;
+                for (; frames < 600 && moving.IsMoving; frames++) Frame();
+                ok &= LogAndCheck("차지된 목적지 앞에서 멈춤 (계속 비비지 않음)", !moving.IsMoving, $"frames={frames}");
+                ok &= LogAndCheck("차지된 목적지에서도 멈춘 유닛은 제자리", stationaryGo.transform.position == Vector3.zero,
+                    stationaryGo.transform.position.ToString("F3"));
+            }
+            finally
+            {
+                onDisable.Invoke(stationary, null);
+                onDisable.Invoke(moving, null);
+                Object.DestroyImmediate(stationaryGo);
+                Object.DestroyImmediate(movingGo);
+            }
+
+            return ok;
+        }
+
+        // 하늘을 나는 유닛은 지상 유닛과 겹쳐 있어도 서로 밀어내지 않고, 같은 층끼리만 밀어내는지 검증한다.
+        private static bool CheckFlyingUnitsIgnoreGroundUnits()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var onEnable = typeof(UnitMover).GetMethod("OnEnable", flags);
+            var onDisable = typeof(UnitMover).GetMethod("OnDisable", flags);
+            var resolve = typeof(UnitMover).GetMethod("ResolveOverlap", flags);
+
+            var groundGo = new GameObject("SmokeTest_Fly_Ground");
+            var flyerGo = new GameObject("SmokeTest_Fly_Flyer");
+            var flyer2Go = new GameObject("SmokeTest_Fly_Flyer2");
+            var ground = groundGo.AddComponent<UnitMover>();
+            var flyer = flyerGo.AddComponent<UnitMover>();
+            var flyer2 = flyer2Go.AddComponent<UnitMover>();
+            bool ok = true;
+            try
+            {
+                foreach (var m in new[] { ground, flyer, flyer2 }) onEnable.Invoke(m, null);
+                flyer.SetFlying(true);
+                flyer2.SetFlying(true);
+
+                groundGo.transform.position = Vector3.zero;
+                flyerGo.transform.position = new Vector3(0.1f, 0f, 0f); // 지상 유닛과 겹친 자리
+                flyer2Go.transform.position = new Vector3(20f, 0f, 0f); // 두 번째 나는 유닛은 처음엔 멀리
+                for (int i = 0; i < 10; i++) { resolve.Invoke(ground, null); resolve.Invoke(flyer, null); }
+                ok &= LogAndCheck("나는 유닛과 지상 유닛은 겹쳐도 서로 밀지 않음",
+                    groundGo.transform.position == Vector3.zero && Mathf.Abs(flyerGo.transform.position.x - 0.1f) < 0.0001f,
+                    $"{groundGo.transform.position.x:F3} / {flyerGo.transform.position.x:F3}");
+
+                flyer2Go.transform.position = new Vector3(0.2f, 0f, 0f); // 나는 유닛끼리 겹친 자리
+                for (int i = 0; i < 30; i++) { resolve.Invoke(flyer, null); resolve.Invoke(flyer2, null); }
+                float gap = Vector3.Distance(flyerGo.transform.position, flyer2Go.transform.position);
+                ok &= LogAndCheck("나는 유닛끼리는 서로 밀어냄", gap > UnitMover.SeparationDistance - 0.05f, gap.ToString("F2"));
+                ok &= LogAndCheck("지상 유닛 바로 위는 지상 유닛에게 빈자리가 아님", !UnitMover.IsSpotFree(Vector3.zero, 0.6f, false), "false");
+                var farFromFlyers = groundGo.transform.position + new Vector3(0f, 0f, -3f);
+                groundGo.transform.position = farFromFlyers;
+                ok &= LogAndCheck("지상 유닛 바로 위도 나는 유닛에게는 빈자리 (층이 다름)", UnitMover.IsSpotFree(farFromFlyers, 0.6f, true), "true");
+            }
+            finally
+            {
+                foreach (var m in new[] { ground, flyer, flyer2 }) onDisable.Invoke(m, null);
+                Object.DestroyImmediate(groundGo);
+                Object.DestroyImmediate(flyerGo);
+                Object.DestroyImmediate(flyer2Go);
+            }
+            return ok;
+        }
+
+        // 창고: 필드의 같은 유닛을 전부 보관 -> 보유 수는 그대로, 필드에서는 사라짐 -> 꺼내면 다시 필드에 섬 ->
+        // 창고 정보창에서 조합하면 창고 재료부터 쓰고 결과는 필드에 나타나는지 검증한다.
+        private static bool CheckUnitStorage()
+        {
+            var puppy = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Puppy.asset");
+            var rabbit = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Misc/Rabbit.asset");
+            var wolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Wolf.asset");
+            var tiger = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteTiger.asset");
+
+            var go = new GameObject("SmokeTest_Storage");
+            bool ok = true;
+            try
+            {
+                var game = go.AddComponent<GameManager>();
+                game.Configure(3, 3, null, null, null, null);
+                int FieldCount(CharacterData d)
+                {
+                    int n = 0;
+                    foreach (var u in go.GetComponentsInChildren<BattleUnit>()) if (u.Source == d) n++;
+                    return n;
+                }
+
+                for (int i = 0; i < 3; i++) { game.PlaceUnit(i, 0, puppy, out _); game.Inventory.Add(puppy); }
+                game.PlaceUnit(0, 1, rabbit, out _); game.Inventory.Add(rabbit);
+
+                ok &= LogAndCheck("히든 등급은 창고에 넣을 수 없음", !UnitStorage.CanStore(tiger) && UnitStorage.CanStore(puppy), "ok");
+                int stored = game.StoreAllOnField(puppy);
+                ok &= LogAndCheck("필드의 강아지 3마리 전부 창고로", stored == 3 && game.Storage.GetCount(puppy) == 3 && FieldCount(puppy) == 0,
+                    $"stored={stored} storage={game.Storage.GetCount(puppy)} field={FieldCount(puppy)}");
+                ok &= LogAndCheck("창고에 있어도 보유 수는 그대로", game.Inventory.GetCount(puppy) == 3, game.Inventory.GetCount(puppy).ToString());
+
+                int taken = game.WithdrawFromStorage(puppy, 1);
+                ok &= LogAndCheck("1마리 꺼내면 필드에 다시 섬", taken == 1 && game.Storage.GetCount(puppy) == 2 && FieldCount(puppy) == 1,
+                    $"storage={game.Storage.GetCount(puppy)} field={FieldCount(puppy)}");
+
+                game.GrantGold(50);
+                bool fused = game.TryFuseCharacter(wolf, null, true);
+                ok &= LogAndCheck("창고에서 조합: 늑대 성공, 강아지는 창고에서 소모", fused && game.Storage.GetCount(puppy) == 1 && FieldCount(puppy) == 1,
+                    $"fused={fused} storage={game.Storage.GetCount(puppy)} field={FieldCount(puppy)}");
+                ok &= LogAndCheck("조합 결과 늑대는 필드에 나타남", FieldCount(wolf) == 1, FieldCount(wolf).ToString());
+
+                int back = game.WithdrawFromStorage(puppy, int.MaxValue);
+                ok &= LogAndCheck("모두 꺼내기", back == 1 && game.Storage.GetCount(puppy) == 0 && FieldCount(puppy) == 2,
+                    $"back={back} field={FieldCount(puppy)}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+            return ok;
+        }
+
+        // 청룡(단일 딜러) 액티브는 사거리 안 적 하나에게만, 주작(범위 딜러) 액티브는 사거리 안 모든 적에게 들어가는지 검증한다.
+        private static bool CheckSingleVsAreaActiveSkill()
+        {
+            var dragon = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Dragon/AzureDragon.asset");
+            var bird = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Avian/VermilionBird.asset");
+            var processActive = typeof(CombatManager).GetMethod("ProcessActiveSkill", BindingFlags.NonPublic | BindingFlags.Instance);
+
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.monsterName = "스킬 테스트 더미";
+            dummy.baseHealth = 1000000f;
+            dummy.healthGrowthPerRound = 1f;
+
+            var root = new GameObject("SmokeTest_ActiveTargets");
+            bool ok = true;
+            try
+            {
+                int CountHit(CharacterData data)
+                {
+                    var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                    manager.transform.SetParent(root.transform);
+                    var unit = new GameObject("Unit").AddComponent<BattleUnit>();
+                    unit.transform.SetParent(root.transform);
+                    unit.Initialize(data);
+                    var enemies = new List<EnemyUnit>();
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var e = new GameObject("Enemy" + i).AddComponent<EnemyUnit>();
+                        e.transform.SetParent(root.transform);
+                        e.transform.position = new Vector3(0.5f * i, 0f, 1f); // 셋 다 사거리 안
+                        e.Initialize(dummy, 1);
+                        manager.RegisterEnemyTarget(e);
+                        enemies.Add(e);
+                    }
+                    processActive.Invoke(manager, new object[] { unit });
+                    int hit = 0;
+                    foreach (var e in enemies) if (e.CurrentHealth < e.MaxHealth) hit++;
+                    return hit;
+                }
+
+                int dragonHits = CountHit(dragon);
+                int birdHits = CountHit(bird);
+                ok &= LogAndCheck("청룡 액티브(단일)는 적 하나만 맞힘", dragonHits == 1, dragonHits.ToString());
+                ok &= LogAndCheck("주작 액티브(범위)는 사거리 안 적 전부 맞힘", birdHits == 3, birdHits.ToString());
+                ok &= LogAndCheck("청룡 액티브 피해 배율이 0이 아님", dragon.activeSkill.activeEffectValue > 0f, dragon.activeSkill.activeEffectValue.ToString());
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+
+            return ok;
+        }
+
+        // 디버프 규칙: 방어력 감소는 %로 걸리고, 같은 스킬은 겹치지 않고(더 센 값/더 긴 시간으로 갱신),
+        // 다른 스킬끼리는 더해지며(최대 100%), 시간이 지나면 풀린다. 둔화·기절도 같은 규칙을 따른다.
+        private static bool CheckDebuffStackingRules()
+        {
+            var monster = ScriptableObject.CreateInstance<MonsterData>();
+            monster.baseHealth = 1000f;
+            monster.baseArmor = 100f;
+            monster.healthGrowthPerRound = 1f;
+            var go = new GameObject("SmokeTest_Debuff");
+            bool ok = true;
+            try
+            {
+                var enemy = go.AddComponent<EnemyUnit>();
+                enemy.Initialize(monster, 1);
+
+                enemy.ApplyArmorShred("A", 25f, 4f);
+                enemy.ApplyArmorShred("A", 25f, 4f);
+                ok &= ApproxLog("같은 스킬 방어력 감소 두 번 = 25% (중첩 안 됨)", enemy.ArmorShredPercent, 25f);
+                ok &= ApproxLog("방어력 감소는 % 적용 (100 -> 75)", enemy.EffectiveArmor, 75f);
+
+                enemy.ApplyArmorShred("A", 10f, 1f);
+                ok &= ApproxLog("같은 스킬이 약하게 다시 걸려도 센 값 유지", enemy.ArmorShredPercent, 25f);
+
+                enemy.ApplyArmorShred("B", 30f, 2f);
+                ok &= ApproxLog("다른 스킬 방어력 감소는 더해짐 (25+30)", enemy.ArmorShredPercent, 55f);
+
+                enemy.ApplyArmorShred("C", 40f, 2f);
+                enemy.ApplyArmorShred("D", 40f, 2f);
+                ok &= ApproxLog("방어력 감소 합계는 100%까지만", enemy.ArmorShredPercent, 100f);
+                ok &= LogAndCheck("방어력이 음수가 되지 않음", enemy.EffectiveArmor >= 0f, enemy.EffectiveArmor.ToString());
+
+                enemy.TickDebuffs(2.5f); // B/C/D(2초)는 끝나고 A(4초)만 남는다
+                ok &= ApproxLog("짧은 디버프가 끝나면 남은 것만 적용", enemy.ArmorShredPercent, 25f);
+                enemy.TickDebuffs(2f);
+                ok &= ApproxLog("모든 방어력 감소가 끝나면 원래 방어력", enemy.EffectiveArmor, 100f);
+
+                enemy.ApplySlow("S1", 30f, 2f);
+                enemy.ApplySlow("S1", 30f, 2f);
+                ok &= ApproxLog("같은 스킬 둔화는 중첩 안 됨 (속도 70%)", enemy.SpeedMultiplier, 0.7f);
+                enemy.ApplySlow("S2", 60f, 2f);
+                ok &= ApproxLog("다른 스킬 둔화는 더해지되 최대 70%", enemy.SpeedMultiplier, 0.3f);
+
+                enemy.ApplyStun("X", 1f);
+                enemy.ApplyStun("Y", 3f);
+                enemy.TickDebuffs(1.5f);
+                ok &= LogAndCheck("다른 스킬의 기절은 서로 덮어쓰지 않음 (긴 쪽이 남음)", enemy.IsStunned, enemy.IsStunned.ToString());
+                enemy.TickDebuffs(2f);
+                ok &= LogAndCheck("기절 시간이 지나면 풀림", !enemy.IsStunned, enemy.IsStunned.ToString());
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(monster);
+            }
+            return ok;
+        }
+
+        // 디버프 스킬(트리거·액티브)은 맞은 적 하나가 아니라 사거리 안의 모든 적에게 걸린다.
+        private static bool CheckDebuffSkillsAreArea()
+        {
+            var lion = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteLion.asset");       // 단일 공격 + 기절 트리거
+            var tortoise = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Turtle/BlackTortoise.asset"); // 방어력 감소 액티브
+            var processActive = typeof(CombatManager).GetMethod("ProcessActiveSkill", BindingFlags.NonPublic | BindingFlags.Instance);
+
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.baseHealth = 100000000f;
+            dummy.baseArmor = 50f;
+            dummy.healthGrowthPerRound = 1f;
+            var root = new GameObject("SmokeTest_AreaDebuff");
+            bool ok = true;
+            try
+            {
+                var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                manager.transform.SetParent(root.transform);
+                List<EnemyUnit> Spawn()
+                {
+                    var list = new List<EnemyUnit>();
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var e = new GameObject("Enemy" + i).AddComponent<EnemyUnit>();
+                        e.transform.SetParent(root.transform);
+                        e.transform.position = new Vector3(0.6f * i, 0f, 1f); // 셋 다 사거리 안
+                        e.Initialize(dummy, 1);
+                        manager.RegisterEnemyTarget(e);
+                        list.Add(e);
+                    }
+                    return list;
+                }
+
+                var lionEnemies = Spawn();
+                var lionUnit = new GameObject("Lion").AddComponent<BattleUnit>();
+                lionUnit.transform.SetParent(root.transform);
+                lionUnit.Initialize(lion);
+                bool anyStunned = false;
+                for (int i = 0; i < 300 && !anyStunned; i++)
+                {
+                    manager.ProcessAttack(lionUnit);
+                    foreach (var e in lionEnemies) anyStunned |= e.IsStunned;
+                }
+                int stunned = 0;
+                foreach (var e in lionEnemies) if (e.IsStunned) stunned++;
+                ok &= LogAndCheck("백사자 기절 트리거가 발동하면 사거리 안 적 셋 모두 기절", anyStunned && stunned == 3, stunned.ToString());
+                foreach (var e in lionEnemies) manager.UnregisterEnemyTarget(e);
+
+                var tortoiseEnemies = Spawn();
+                var tortoiseUnit = new GameObject("Tortoise").AddComponent<BattleUnit>();
+                tortoiseUnit.transform.SetParent(root.transform);
+                tortoiseUnit.Initialize(tortoise);
+                processActive.Invoke(manager, new object[] { tortoiseUnit });
+                int shredded = 0;
+                foreach (var e in tortoiseEnemies) if (Mathf.Abs(e.ArmorShredPercent - tortoise.activeSkill.activeEffectValue) < 0.01f) shredded++;
+                ok &= LogAndCheck("현무 액티브 방어력 감소가 사거리 안 적 셋 모두에게 %로 걸림", shredded == 3, shredded.ToString());
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+            return ok;
+        }
+
+        // 유니크 유닛은 모두 이름 있는 패시브(발동) 스킬을 갖고, 몬스터 방어력은 라운드·레이드 단계에 따라 오른다.
+        private static bool CheckUniquePassivesAndMonsterArmor()
+        {
+            bool ok = true;
+            int uniques = 0, withPassive = 0;
+            foreach (var guid in AssetDatabase.FindAssets("t:CharacterData", new[] { "Assets/Data/Characters" }))
+            {
+                var data = AssetDatabase.LoadAssetAtPath<CharacterData>(AssetDatabase.GUIDToAssetPath(guid));
+                if (data == null || data.rarity != Rarity.Unique) continue;
+                uniques++;
+                var p = data.passiveSkill;
+                if (p != null && !string.IsNullOrEmpty(p.skillName) && p.skillType == SkillType.Trigger && p.triggerChancePercent > 0f)
+                    withPassive++;
+                else
+                    Debug.LogError($"[SmokeTest] 유니크 {data.characterName}에 패시브 스킬이 없음");
+            }
+            ok &= LogAndCheck("유니크 유닛 전원이 패시브 스킬 보유", uniques > 0 && withPassive == uniques, $"{withPassive}/{uniques}");
+
+            var line = AssetDatabase.LoadAssetAtPath<MonsterData>("Assets/Data/Monsters/LineMonster_Basic.asset");
+            var raidBoss = AssetDatabase.LoadAssetAtPath<MonsterData>("Assets/Data/Monsters/RaidBoss_AncientColossus.asset");
+            var easy = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/Wave/EasyWaveConfig.asset");
+            var go = new GameObject("SmokeTest_Armor");
+            try
+            {
+                var enemy = go.AddComponent<EnemyUnit>();
+                enemy.Initialize(line, 1);
+                float armor1 = enemy.BaseArmor;
+                enemy.Initialize(line, 40);
+                float armor40 = enemy.BaseArmor;
+                ok &= LogAndCheck("라인 몬스터 방어력이 라운드에 따라 오름", armor40 > armor1 && armor1 > 0f, $"{armor1} -> {armor40}");
+
+                enemy.Initialize(raidBoss, 1, easy.GetRaidHealthMultiplier(3), easy.GetRaidArmorBonus(3));
+                ok &= ApproxLog("레이드 3단계 방어력 = 기본 + 단계당 x 2", enemy.BaseArmor, raidBoss.baseArmor + easy.raidBossArmorPerLevel * 2f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+            return ok;
+        }
+
+        // 걷기 클립이 있는 지상 유닛은 모두 이동 중 재생 속도가 "이동 속도 / (보폭 속도 x 모델 크기)"가 되어
+        // 발이 미끄러지지 않는다 (보폭 속도는 MRD/Sync Walk Animations To Move Speed 도구가 잰 값).
+        private static bool CheckWalkAnimationMatchesMoveSpeed()
+        {
+            bool ok = true;
+            int checkedUnits = 0;
+            foreach (var guid in AssetDatabase.FindAssets("t:CharacterData", new[] { "Assets/Data/Characters" }))
+            {
+                var data = AssetDatabase.LoadAssetAtPath<CharacterData>(AssetDatabase.GUIDToAssetPath(guid));
+                if (data == null || data.visualPrefab == null || data.isFlying || data.proceduralBirdFlight) continue;
+                if (data.visualPrefab.GetComponentInChildren<Animator>(true) == null) continue;
+
+                float size = data.rarity == Rarity.Hidden ? GameBootstrap.DefaultHiddenUnitVisualSize : GameBootstrap.DefaultUnitVisualSize;
+                var unitGo = new GameObject("SmokeTest_Walk");
+                try
+                {
+                    UnitVisual.AttachVisual(unitGo.transform, data.visualPrefab, Color.white, size);
+                    var mover = unitGo.AddComponent<UnitMover>();
+                    mover.SetMoveSpeed(5f);
+                    var animator = unitGo.GetComponentInChildren<Animator>();
+                    var sync = unitGo.AddComponent<UnitAnimatorSync>();
+                    sync.Initialize(animator, mover, data.walkGroundSpeed);
+                    float expected = data.walkGroundSpeed > 0f ? 5f / (data.walkGroundSpeed * size) : -1f;
+                    float actual = sync.GetPlaybackSpeed(true);
+                    bool pass = data.walkGroundSpeed > 0f && Mathf.Abs(actual - expected) < 0.01f && Mathf.Approximately(sync.GetPlaybackSpeed(false), 1f);
+                    if (!pass) Debug.LogError($"[SmokeTest] {data.characterName} 걷기 재생 속도 동기화 안 됨 (보폭 {data.walkGroundSpeed}, 재생 {actual})");
+                    ok &= pass;
+                    checkedUnits++;
+                }
+                finally
+                {
+                    Object.DestroyImmediate(unitGo);
+                }
+            }
+            ok &= LogAndCheck("걷는 지상 유닛 전부 걷기 재생 속도가 이동 속도에 맞춰짐 (멈추면 1배속)", ok && checkedUnits >= 20, checkedUnits + "종");
+            return ok;
+        }
+
+        // 조합 실패 시 모자란 재료/재화를 "웨어울프 1, 보석 100"처럼 알려준다 (구미호 = 웨어울프 + 다이어울프 + 백택 + 보석 100).
+        private static bool CheckFusionShortageMessage()
+        {
+            var database = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");
+            var fox = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/NineTailedFox.asset");
+            var werewolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Werewolf.asset");
+            var direWolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/DireWolf.asset");
+            var baektaek = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Misc/Baektaek.asset");
+            var go = new GameObject("SmokeTest_FusionShortage");
+            bool ok = true;
+            try
+            {
+                var game = go.AddComponent<GameManager>();
+                game.Configure(3, 3, null, null, null, null);
+                game.SetCharacterDatabase(database);
+
+                string all = game.DescribeFusionShortage(fox);
+                ok &= LogAndCheck("재료가 하나도 없으면 재료 셋과 보석이 모두 부족으로 나옴",
+                    all.Contains($"{werewolf.characterName} 1") && all.Contains($"{direWolf.characterName} 1") &&
+                    all.Contains($"{baektaek.characterName} 1") && all.Contains($"보석 {fox.fusionRecipe.gemCost}"), all);
+
+                game.Inventory.Add(werewolf, 1);
+                game.Inventory.Add(direWolf, 1);
+                game.GrantGems(fox.fusionRecipe.gemCost - 30);
+                string some = game.DescribeFusionShortage(fox);
+                ok &= LogAndCheck("가진 재료는 빠지고 모자란 것만 나옴",
+                    !some.Contains(werewolf.characterName) && some.Contains($"{baektaek.characterName} 1") && some.Contains("보석 30"), some);
+
+                game.Inventory.Add(baektaek, 1);
+                game.GrantGems(30);
+                ok &= LogAndCheck("모두 충분하면 부족 문구가 비어 있음", game.DescribeFusionShortage(fox) == "", "'" + game.DescribeFusionShortage(fox) + "'");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+            return ok;
+        }
+
+        // 평타 동작: 공격이 실제로 들어갈 때만 OnAttackPerformed가 나가고(대상 위치 포함), UnitAttackMotion은 대상 쪽으로 돌아서
+        // 몸을 덮쳤다가 끝나면 원래 자세로 정확히 돌아온다. 이동을 시작하면 바로 끊긴다. 모든 유닛이 동작 종류를 하나씩 갖는다.
+        private static bool CheckAttackMotion()
+        {
+            var wolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Wolf.asset");
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.baseHealth = 100000000f;
+            dummy.healthGrowthPerRound = 1f;
+            var root = new GameObject("SmokeTest_AttackMotion");
+            bool ok = true;
+            try
+            {
+                var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                manager.transform.SetParent(root.transform);
+                var calls = new List<Vector3>();
+                manager.OnAttackPerformed += (unit, pos) => calls.Add(pos);
+
+                var attacker = new GameObject("Wolf").AddComponent<BattleUnit>();
+                attacker.transform.SetParent(root.transform);
+                attacker.Initialize(wolf);
+                manager.ProcessAttack(attacker);
+                ok &= LogAndCheck("대상이 없으면 공격 동작 이벤트 없음", calls.Count == 0, calls.Count.ToString());
+
+                var enemy = new GameObject("Enemy").AddComponent<EnemyUnit>();
+                enemy.transform.SetParent(root.transform);
+                enemy.transform.position = new Vector3(1f, 0f, 0f); // 오른쪽 옆
+                enemy.Initialize(dummy, 1);
+                manager.RegisterEnemyTarget(enemy);
+                manager.ProcessAttack(attacker);
+                ok &= LogAndCheck("평타가 들어가면 대상 위치와 함께 공격 동작 이벤트 1회", calls.Count == 1 && (calls[0] - enemy.Position).sqrMagnitude < 1e-6f,
+                    calls.Count.ToString());
+
+                // 실제 모델로 동작 확인
+                UnitVisual.AttachVisual(attacker.transform, wolf.visualPrefab, Color.blue, 2.4f);
+                var visual = attacker.transform.Find("Visual");
+                foreach (var animator in visual.GetComponentsInChildren<Animator>()) animator.enabled = false;
+                var head = System.Array.Find(visual.GetComponentsInChildren<Transform>(), t => t.name == "Head");
+                var restPos = visual.localPosition;
+                var restRot = visual.localRotation;
+                var headRest = head != null ? head.localRotation : Quaternion.identity;
+                var motion = attacker.gameObject.AddComponent<UnitAttackMotion>();
+                motion.Initialize(visual, null, wolf.attackStyle);
+                ok &= LogAndCheck("늑대 공격 동작은 물기", motion.Style == AttackStyle.Bite, motion.Style.ToString());
+
+                motion.Play(enemy.Position, 1f);
+                motion.Tick(0.2f);
+                ok &= LogAndCheck("공격 중 대상 쪽(오른쪽)으로 돌아섬", Vector3.Dot(attacker.transform.forward, Vector3.right) > 0.95f, attacker.transform.forward.ToString());
+                bool moved = (visual.localPosition - restPos).sqrMagnitude > 1e-4f || Quaternion.Angle(visual.localRotation, restRot) > 1f;
+                ok &= LogAndCheck("공격 중 몸통이 움직임", motion.IsPlaying && moved, $"{visual.localPosition} / {visual.localRotation.eulerAngles}");
+                if (head != null)
+                    ok &= LogAndCheck("공격 중 고개가 움직임", Quaternion.Angle(head.localRotation, headRest) > 3f, Quaternion.Angle(head.localRotation, headRest).ToString("0.0"));
+                for (int i = 0; i < 20; i++) motion.Tick(0.05f);
+                ok &= LogAndCheck("동작이 끝나면 원래 자세로 정확히 돌아옴", !motion.IsPlaying && (visual.localPosition - restPos).sqrMagnitude < 1e-8f &&
+                    Quaternion.Angle(visual.localRotation, restRot) < 0.01f && (head == null || Quaternion.Angle(head.localRotation, headRest) < 0.01f),
+                    $"{visual.localPosition} / 머리 {(head != null ? Quaternion.Angle(head.localRotation, headRest) : 0f):0.000}");
+
+                // 이동 명령을 받으면 바로 끊는다.
+                var moverGo = new GameObject("Mover");
+                moverGo.transform.SetParent(root.transform);
+                var mover = moverGo.AddComponent<UnitMover>();
+                var moverMotion = moverGo.AddComponent<UnitAttackMotion>();
+                var moverVisual = new GameObject("Visual").transform;
+                moverVisual.SetParent(moverGo.transform, false);
+                moverMotion.Initialize(moverVisual, mover, AttackStyle.Bite);
+                moverMotion.Play(new Vector3(0f, 0f, 5f), 1f);
+                moverMotion.Tick(0.1f);
+                mover.MoveTo(new Vector3(10f, 0f, 0f));
+                moverMotion.Tick(0.05f);
+                ok &= LogAndCheck("이동을 시작하면 공격 동작이 끊기고 자세가 돌아옴", !moverMotion.IsPlaying && moverVisual.localPosition.sqrMagnitude < 1e-8f,
+                    moverMotion.IsPlaying.ToString());
+
+                // 전 유닛: 모델이 있으면 동작 종류가 정해지고, 지정한 종류가 모델과 맞는다 (뱀 동작인데 척추가 없거나 하는 일 없음).
+                var database = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");
+                int checkedCount = 0;
+                var bad = new List<string>();
+                foreach (var data in database.allCharacters)
+                {
+                    if (data == null || data.visualPrefab == null) continue;
+                    var unitGo = new GameObject("Unit_" + data.name);
+                    unitGo.transform.SetParent(root.transform);
+                    UnitVisual.AttachVisual(unitGo.transform, data.visualPrefab, Color.blue, 2.4f);
+                    var m = unitGo.AddComponent<UnitAttackMotion>();
+                    m.Initialize(unitGo.transform.Find("Visual"), null, data.attackStyle);
+                    if (m.Style == AttackStyle.Auto || (data.attackStyle != AttackStyle.Auto && m.Style != data.attackStyle)) bad.Add(data.name + ":" + m.Style);
+                    checkedCount++;
+                }
+                ok &= LogAndCheck("전 유닛 공격 동작 종류 결정", bad.Count == 0 && checkedCount > 40, $"{checkedCount}종, 문제 {string.Join(",", bad)}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+            return ok;
+        }
+
+        // 히든 4신수 평타: 백호·현무는 고개만 살짝 내밀어 물고, 청룡은 고개를 살짝 들고, 주작은 날개로 홰치며 그 순간 파동을 알린다.
+        // 그리고 숨쉬기 연출(CreatureIdleMotion)과 겹쳐도, 공격이 중간에 끊겨도 자세가 쌓이거나 굳지 않아야 한다.
+        private static bool CheckHiddenAttackMotions()
+        {
+            var tiger = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteTiger.asset");
+            var tortoise = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Turtle/BlackTortoise.asset");
+            var dragon = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Dragon/AzureDragon.asset");
+            var bird = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Avian/VermilionBird.asset");
+            var root = new GameObject("SmokeTest_HiddenAttack");
+            bool ok = true;
+            try
+            {
+                UnitAttackMotion Build(CharacterData data, string name, out Transform visual)
+                {
+                    var go = new GameObject(name);
+                    go.transform.SetParent(root.transform);
+                    UnitVisual.AttachVisual(go.transform, data.visualPrefab, Color.blue, 3.6f);
+                    visual = go.transform.Find("Visual");
+                    foreach (var animator in visual.GetComponentsInChildren<Animator>()) animator.enabled = false;
+                    var m = go.AddComponent<UnitAttackMotion>();
+                    m.Initialize(visual, null, data.attackStyle);
+                    return m;
+                }
+
+                var tigerMotion = Build(tiger, "Tiger", out var tigerVisual);
+                var tortoiseMotion = Build(tortoise, "Tortoise", out _);
+                var dragonMotion = Build(dragon, "Dragon", out _);
+                var birdMotion = Build(bird, "Bird", out _);
+                ok &= LogAndCheck("백호·현무 평타는 고개만 내밀어 물기, 청룡은 고개 들기, 주작은 날개 홰치기",
+                    tigerMotion.Style == AttackStyle.Nip && tortoiseMotion.Style == AttackStyle.Nip &&
+                    dragonMotion.Style == AttackStyle.HeadLift && birdMotion.Style == AttackStyle.WingBeat,
+                    $"{tigerMotion.Style}/{tortoiseMotion.Style}/{dragonMotion.Style}/{birdMotion.Style}");
+
+                // 백호 물기는 몸통을 크게 움직이지 않는다 (가장 많이 움직일 때도 몸길이의 8% 이내, 기울기 4도 이내).
+                var restPos = tigerVisual.localPosition;
+                var restRot = tigerVisual.localRotation;
+                tigerMotion.Play(tigerMotion.transform.position + Vector3.forward * 3f, 1f);
+                float maxMove = 0f, maxTilt = 0f;
+                var bounds = tigerVisual.GetComponentInChildren<Renderer>().bounds;
+                float length = Mathf.Max(bounds.size.x, bounds.size.z);
+                for (int i = 0; i < 30; i++)
+                {
+                    tigerMotion.Tick(0.02f);
+                    maxMove = Mathf.Max(maxMove, (tigerVisual.localPosition - restPos).magnitude / length);
+                    maxTilt = Mathf.Max(maxTilt, Quaternion.Angle(tigerVisual.localRotation, restRot));
+                }
+                ok &= LogAndCheck("백호 물기는 몸통을 거의 움직이지 않음", maxMove < 0.08f && maxTilt < 4f, $"이동 {maxMove:0.000} 기울기 {maxTilt:0.0}");
+
+                // 주작: 타격 순간 한 번만 OnStrike (날갯짓 파동)
+                int strikes = 0;
+                birdMotion.OnStrike += m => strikes++;
+                birdMotion.Play(birdMotion.transform.position + Vector3.forward * 3f, 1f);
+                for (int i = 0; i < 40; i++) birdMotion.Tick(0.02f);
+                ok &= LogAndCheck("주작 날갯짓 한 번에 파동 신호 한 번", strikes == 1 && !birdMotion.IsPlaying, strikes.ToString());
+
+                // 숨쉬기 연출과 겹친 채 공격이 중간에 끊겨도, 끝나고 나면 숨쉬기만 한 유닛과 같은 자세여야 한다.
+                var update = typeof(UnitAttackMotion).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                var idleLate = typeof(CreatureIdleMotion).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+                var idleTime = typeof(CreatureIdleMotion).GetField("_time", BindingFlags.NonPublic | BindingFlags.Instance);
+                var idleWeight = typeof(CreatureIdleMotion).GetField("_weight", BindingFlags.NonPublic | BindingFlags.Instance);
+
+                var aGo = new GameObject("IdleOnly"); aGo.transform.SetParent(root.transform);
+                UnitVisual.AttachVisual(aGo.transform, tiger.visualPrefab, Color.blue, 3.6f);
+                var aVisual = aGo.transform.Find("Visual");
+                foreach (var animator in aVisual.GetComponentsInChildren<Animator>()) animator.enabled = false;
+                var aIdle = aGo.AddComponent<CreatureIdleMotion>();
+                aIdle.Initialize(null, aVisual);
+
+                var bGo = new GameObject("IdleAndAttack"); bGo.transform.SetParent(root.transform);
+                UnitVisual.AttachVisual(bGo.transform, tiger.visualPrefab, Color.blue, 3.6f);
+                var bVisual = bGo.transform.Find("Visual");
+                foreach (var animator in bVisual.GetComponentsInChildren<Animator>()) animator.enabled = false;
+                var bIdle = bGo.AddComponent<CreatureIdleMotion>();
+                bIdle.Initialize(null, bVisual);
+                var bMotion = bGo.AddComponent<UnitAttackMotion>();
+                bMotion.Initialize(bVisual, null, AttackStyle.Bite); // 크게 움직이는 동작으로 시험
+
+                foreach (var idle in new[] { aIdle, bIdle })
+                {
+                    idleTime.SetValue(idle, 1.3f);
+                    idleWeight.SetValue(idle, 1f);
+                }
+                var aHead = System.Array.Find(aVisual.GetComponentsInChildren<Transform>(), t => t.name == "Head");
+                var bHead = System.Array.Find(bVisual.GetComponentsInChildren<Transform>(), t => t.name == "Head");
+
+                // Time.deltaTime이 에디터에서 일정하지 않으므로 두 유닛을 같은 프레임 안에서 같이 돌린다.
+                for (int frame = 0; frame < 80; frame++)
+                {
+                    if (frame == 2 || frame == 16 || frame == 30) bMotion.Play(bGo.transform.position + Vector3.forward * 3f, 1f); // 타격 전에 다시 눌러 끊기
+                    update.Invoke(bMotion, null);
+                    idleLate.Invoke(aIdle, null);
+                    idleLate.Invoke(bIdle, null);
+                    bMotion.Tick(0.02f);
+                }
+                update.Invoke(bMotion, null);
+                idleLate.Invoke(aIdle, null);
+                idleLate.Invoke(bIdle, null);
+                float headDiff = aHead != null && bHead != null ? Quaternion.Angle(aHead.localRotation, bHead.localRotation) : 0f;
+                float bodyDiff = (aVisual.localPosition - bVisual.localPosition).magnitude + Quaternion.Angle(aVisual.localRotation, bVisual.localRotation);
+                ok &= LogAndCheck("숨쉬기와 겹쳐 공격이 끊겨도 끝나면 자세가 쌓이지 않음", !bMotion.IsPlaying && headDiff < 0.5f && bodyDiff < 0.01f,
+                    $"머리 차이 {headDiff:0.00}도, 몸통 차이 {bodyDiff:0.0000}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+            return ok;
+        }
+
+        // 액티브 스킬 시전 동작: 주작은 날아올라 내려치고, 청룡은 고개를 치켜들어 포효하고, 백호는 일어섰다 덮치고, 현무는 땅을 구른다.
+        // 시전 중엔 평타 동작이 끼어들지 않고, 끝나면 자세가 정확히 돌아온다. 이펙트는 내려치는 순간(시작 후 SkillStrikeDelay초)에 맞춘다.
+        private static bool CheckSkillCastMotions()
+        {
+            var expected = new (string path, SkillMotion motion)[]
+            {
+                ("Assets/Data/Characters/Avian/VermilionBird.asset", SkillMotion.PhoenixRise),
+                ("Assets/Data/Characters/Dragon/AzureDragon.asset", SkillMotion.DragonRoar),
+                ("Assets/Data/Characters/Feline/WhiteTiger.asset", SkillMotion.RoarPounce),
+                ("Assets/Data/Characters/Turtle/BlackTortoise.asset", SkillMotion.ShellStomp),
+            };
+            var root = new GameObject("SmokeTest_SkillCast");
+            bool ok = true;
+            try
+            {
+                foreach (var (path, motionType) in expected)
+                {
+                    var data = AssetDatabase.LoadAssetAtPath<CharacterData>(path);
+                    var go = new GameObject(data.name);
+                    go.transform.SetParent(root.transform);
+                    UnitVisual.AttachVisual(go.transform, data.visualPrefab, Color.blue, 3.6f);
+                    var visual = go.transform.Find("Visual");
+                    foreach (var animator in visual.GetComponentsInChildren<Animator>()) animator.enabled = false;
+                    var motion = go.AddComponent<UnitAttackMotion>();
+                    motion.Initialize(visual, null, data.attackStyle, data.skillMotion);
+                    ok &= LogAndCheck($"{data.characterName} 스킬 시전 동작 종류", motion.SkillMotion == motionType, motion.SkillMotion.ToString());
+
+                    var restPos = visual.localPosition;
+                    var restRot = visual.localRotation;
+                    var bones = visual.GetComponentsInChildren<Transform>();
+                    var restBones = System.Array.ConvertAll(bones, t => t.localRotation);
+                    motion.PlaySkill(go.transform.position + Vector3.forward * 3f);
+                    motion.Tick(0.3f);
+                    float maxBone = 0f;
+                    for (int i = 0; i < bones.Length; i++) maxBone = Mathf.Max(maxBone, Quaternion.Angle(bones[i].localRotation, restBones[i]));
+                    bool moved = (visual.localPosition - restPos).sqrMagnitude > 1e-4f || Quaternion.Angle(visual.localRotation, restRot) > 1f || maxBone > 5f;
+                    motion.Play(go.transform.position + Vector3.forward * 3f, 1f); // 평타가 끼어들어도 무시돼야 한다
+                    ok &= LogAndCheck($"{data.characterName} 시전 중 크게 움직이고 평타가 끼어들지 않음",
+                        moved && motion.IsCastingSkill && motion.Progress > 0.3f, $"뼈 최대 {maxBone:0.0}도, 진행 {motion.Progress:0.00}");
+
+                    for (int i = 0; i < 40; i++) motion.Tick(0.025f);
+                    float worstBone = 0f;
+                    for (int i = 0; i < bones.Length; i++) worstBone = Mathf.Max(worstBone, Quaternion.Angle(bones[i].localRotation, restBones[i]));
+                    ok &= LogAndCheck($"{data.characterName} 시전이 끝나면 자세가 정확히 돌아옴",
+                        !motion.IsPlaying && (visual.localPosition - restPos).sqrMagnitude < 1e-8f && Quaternion.Angle(visual.localRotation, restRot) < 0.01f && worstBone < 0.01f,
+                        $"뼈 차이 {worstBone:0.000}도");
+                    ok &= LogAndCheck($"{data.characterName} 이펙트는 시전 시작 후 내려치는 순간에 맞춤",
+                        motion.SkillStrikeDelay > 0.1f && motion.SkillStrikeDelay < UnitAttackMotion.SkillDuration, motion.SkillStrikeDelay.ToString("0.000"));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+            return ok;
+        }
+
+        // 액티브 스킬은 쿨타임이 돌아도 사거리 안에 몬스터가 있을 때만 쓴다 (없으면 찬 채로 기다렸다가 들어오면 바로 쓴다).
+        private static bool CheckActiveSkillWaitsForMonsters()
+        {
+            var tiger = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteTiger.asset");
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.baseHealth = 100000000f;
+            dummy.healthGrowthPerRound = 1f;
+            var root = new GameObject("SmokeTest_ActiveWait");
+            bool ok = true;
+            try
+            {
+                var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                manager.transform.SetParent(root.transform);
+                var unit = new GameObject("Tiger").AddComponent<BattleUnit>();
+                unit.transform.SetParent(root.transform);
+                unit.Initialize(tiger);
+                manager.RegisterAlly(unit);
+                int casts = 0;
+                unit.OnActiveSkillCast += u => casts++;
+                var update = typeof(BattleUnit).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+
+                for (int i = 0; i < 5; i++) update.Invoke(unit, null);
+                ok &= LogAndCheck("주위에 몬스터가 없으면 액티브 스킬을 쓰지 않음", casts == 0, casts.ToString());
+
+                var far = new GameObject("Far").AddComponent<EnemyUnit>();
+                far.transform.SetParent(root.transform);
+                far.transform.position = new Vector3(tiger.stats.attackRange + 5f, 0f, 0f);
+                far.Initialize(dummy, 1);
+                manager.RegisterEnemyTarget(far);
+                for (int i = 0; i < 5; i++) update.Invoke(unit, null);
+                ok &= LogAndCheck("몬스터가 사거리 밖이면 액티브 스킬을 쓰지 않음", casts == 0, casts.ToString());
+
+                var near = new GameObject("Near").AddComponent<EnemyUnit>();
+                near.transform.SetParent(root.transform);
+                near.transform.position = new Vector3(1f, 0f, 0f);
+                near.Initialize(dummy, 1);
+                manager.RegisterEnemyTarget(near);
+                update.Invoke(unit, null);
+                ok &= LogAndCheck("몬스터가 사거리에 들어오면 기다리던 액티브 스킬을 바로 씀", casts == 1, casts.ToString());
+                update.Invoke(unit, null);
+                ok &= LogAndCheck("쓴 뒤엔 다시 쿨타임을 기다림", casts == 1, casts.ToString());
+                manager.UnregisterAlly(unit);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+            return ok;
+        }
+
+        // 4신수 전용 액티브 이펙트: 주작 화염 폭풍, 청룡 거대 번개, 백호 얼음 영역(가시 포함), 현무 땅 갈라짐(바위 포함)이 생기고, 시간이 지나면 모두 사라진다.
+        private static bool CheckSignatureSkillEffects()
+        {
+            var cases = new (string path, SkillVisual visual)[]
+            {
+                ("Assets/Data/Characters/Avian/VermilionBird.asset", SkillVisual.Firestorm),
+                ("Assets/Data/Characters/Dragon/AzureDragon.asset", SkillVisual.ThunderStrike),
+                ("Assets/Data/Characters/Feline/WhiteTiger.asset", SkillVisual.IceField),
+                ("Assets/Data/Characters/Turtle/BlackTortoise.asset", SkillVisual.EarthCrack),
+            };
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.baseHealth = 100000000f;
+            dummy.healthGrowthPerRound = 1f;
+            var root = new GameObject("SmokeTest_SignatureFx");
+            bool ok = true;
+            try
+            {
+                var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                manager.transform.SetParent(root.transform);
+                var fxGo = new GameObject("Fx");
+                fxGo.transform.SetParent(root.transform);
+                var fx = fxGo.AddComponent<SkillEffects>();
+                fx.Initialize(manager);
+                var enemy = new GameObject("Enemy").AddComponent<EnemyUnit>();
+                enemy.transform.SetParent(root.transform);
+                enemy.transform.position = new Vector3(1f, 0f, 1f);
+                enemy.Initialize(dummy, 1);
+                manager.RegisterEnemyTarget(enemy);
+                var processActive = typeof(CombatManager).GetMethod("ProcessActiveSkill", BindingFlags.NonPublic | BindingFlags.Instance);
+
+                foreach (var (path, visual) in cases)
+                {
+                    var data = AssetDatabase.LoadAssetAtPath<CharacterData>(path);
+                    var unit = new GameObject(data.name).AddComponent<BattleUnit>();
+                    unit.transform.SetParent(root.transform);
+                    unit.Initialize(data);
+                    processActive.Invoke(manager, new object[] { unit });
+                    var pieces = fxGo.GetComponentsInChildren<FxPiece>();
+                    int bolts = fxGo.GetComponentsInChildren<LineRenderer>().Length;
+                    int meshes = 0;
+                    foreach (var mf in fxGo.GetComponentsInChildren<MeshFilter>()) if (mf.sharedMesh == ProceduralFx.Spike) meshes++;
+                    int rocks = 0;
+                    foreach (var piece in pieces) if (piece.name == "FxRock" || piece.name == "FxRockSlab") rocks++;
+                    int emitters = fxGo.GetComponentsInChildren<ParticleSystem>().Length;
+                    bool shaped = visual == SkillVisual.ThunderStrike ? bolts >= 9
+                        : visual == SkillVisual.IceField ? meshes >= 18
+                        : visual == SkillVisual.EarthCrack ? rocks >= 20
+                        : emitters >= 2 && pieces.Length >= 8;
+                    ok &= LogAndCheck($"{data.characterName} 액티브 이펙트 = {visual}",
+                        data.activeSkill.activeVisual == visual && shaped,
+                        $"조각 {pieces.Length}, 번개 {bolts}, 얼음 가시 {meshes}, 바위 {rocks}, 파티클 {emitters}");
+                    for (int i = 0; i < 120; i++)
+                        foreach (var piece in fxGo.GetComponentsInChildren<FxPiece>()) piece.Tick(0.05f);
+                    ok &= LogAndCheck($"{data.characterName} 액티브 이펙트가 6초 안에 모두 사라짐", fxGo.GetComponentsInChildren<FxPiece>().Length == 0,
+                        fxGo.GetComponentsInChildren<FxPiece>().Length.ToString());
+                    for (int c = fxGo.transform.childCount - 1; c >= 0; c--) Object.DestroyImmediate(fxGo.transform.GetChild(c).gameObject);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+            return ok;
+        }
+
+        // 사운드: 배경음이 들어 있고, 4신수 액티브는 각자 전용 소리, 발동형 기절/방어력 감소는 공통 소리, 소환하면 소환음이 난다.
+        private static bool CheckGameAudio()
+        {
+            var library = AssetDatabase.LoadAssetAtPath<AudioLibrary>("Assets/Data/Audio/AudioLibrary.asset");
+            bool ok = LogAndCheck("오디오 라이브러리와 전투 배경음 연결", library != null && library.battleBgm != null && library.battleBgm.length > 60f,
+                library != null && library.battleBgm != null ? library.battleBgm.length.ToString("0") + "초" : "없음");
+            if (library == null) return ok;
+
+            var root = new GameObject("SmokeTest_Audio");
+            try
+            {
+                var audio = root.AddComponent<GameAudio>();
+                audio.Initialize(library, null, null, null, () => true); // 레이드 음악이 없으면 레이드 쪽을 봐도 전투 음악 유지
+                ok &= LogAndCheck("레이드 음악이 없으면 전투 음악을 계속 틀어 둠", audio.AudibleBgm == library.battleBgm, audio.AudibleBgm != null ? audio.AudibleBgm.name : "없음");
+
+                var expected = new (string path, AudioClip clip)[]
+                {
+                    ("Assets/Data/Characters/Avian/VermilionBird.asset", library.fireStorm),
+                    ("Assets/Data/Characters/Dragon/AzureDragon.asset", library.thunderStrike),
+                    ("Assets/Data/Characters/Feline/WhiteTiger.asset", library.iceField),
+                    ("Assets/Data/Characters/Turtle/BlackTortoise.asset", library.earthCrack),
+                };
+                foreach (var (path, clip) in expected)
+                {
+                    var data = AssetDatabase.LoadAssetAtPath<CharacterData>(path);
+                    var e = new SkillEffectEvent { Skill = data.activeSkill, Type = data.activeSkill.activeEffectType, IsActive = true };
+                    var chosen = audio.ClipFor(e).clip;
+                    ok &= LogAndCheck($"{data.characterName} 액티브 스킬음", chosen != null && chosen == clip, chosen != null ? chosen.name : "없음");
+                }
+                ok &= LogAndCheck("액티브 스킬음은 쿨타임(3초) 안에 끝나도록 끊음", GameAudio.ActiveSfxMaxSeconds <= 3f, GameAudio.ActiveSfxMaxSeconds.ToString());
+
+                var lion = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteLion.asset");
+                var werewolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Werewolf.asset");
+                var stun = audio.ClipFor(new SkillEffectEvent { Skill = lion.passiveSkill, Type = TriggerEffectType.Stun, IsActive = false });
+                var shred = audio.ClipFor(new SkillEffectEvent { Skill = werewolf.passiveSkill, Type = TriggerEffectType.ArmorShred, IsActive = false });
+                ok &= LogAndCheck("발동형 기절/방어력 감소는 공통 소리를 작게",
+                    stun.clip == library.stunHit && shred.clip == library.armorBreak && stun.volume < 1f && shred.volume < 1f,
+                    $"{(stun.clip != null ? stun.clip.name : "없음")} {stun.volume:0.00} / {(shred.clip != null ? shred.clip.name : "없음")} {shred.volume:0.00}");
+
+                ok &= LogAndCheck("배경음 기본 음량을 낮춤 (20% 이하)", library.bgmVolume <= 0.2f, library.bgmVolume.ToString("0.00"));
+
+                // 설정창: 열면 게임이 멈추고, 음량 막대를 움직이면 바로 적용되고, 닫으면 원래 속도로 돌아간다. 조합서는 Tab.
+                float savedBgm = audio.BgmVolume, savedSfx = audio.SfxVolume, savedScale = Time.timeScale;
+                bool hadBgmPref = PlayerPrefs.HasKey("MRD.BgmVolume"), hadSfxPref = PlayerPrefs.HasKey("MRD.SfxVolume");
+                var book = root.AddComponent<FusionBookUI>();
+                var bookKey = (KeyCode)typeof(FusionBookUI).GetField("toggleKey", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(book);
+                ok &= LogAndCheck("조합서 여닫기 키는 Tab", bookKey == KeyCode.Tab, bookKey.ToString());
+                var settings = root.AddComponent<SettingsUI>();
+                settings.Initialize(audio, null);
+                try
+                {
+                    Time.timeScale = 1f;
+                    settings.Open();
+                    ok &= LogAndCheck("설정창을 열면 게임이 멈춤", settings.IsOpen && Time.timeScale == 0f, Time.timeScale.ToString());
+                    var sliders = Object.FindObjectsByType<UnityEngine.UI.Slider>(FindObjectsSortMode.None);
+                    var bgmSlider = System.Array.Find(sliders, x => x.name == "배경음Slider");
+                    var sfxSlider = System.Array.Find(sliders, x => x.name == "효과음Slider");
+                    bgmSlider.value = 0.05f;
+                    sfxSlider.value = 0.5f;
+                    ok &= LogAndCheck("설정창 음량 막대가 바로 적용됨", Mathf.Approximately(audio.BgmVolume, 0.05f) && Mathf.Approximately(audio.SfxVolume, 0.5f),
+                        $"{audio.BgmVolume:0.00} / {audio.SfxVolume:0.00}");
+                    settings.Close();
+                    ok &= LogAndCheck("설정창을 닫으면 게임이 다시 흐름", !settings.IsOpen && Time.timeScale == 1f, Time.timeScale.ToString());
+                }
+                finally
+                {
+                    audio.BgmVolume = savedBgm; // 테스트가 저장된 사용자 음량을 바꾸지 않게 되돌린다
+                    audio.SfxVolume = savedSfx;
+                    if (!hadBgmPref) PlayerPrefs.DeleteKey("MRD.BgmVolume");
+                    if (!hadSfxPref) PlayerPrefs.DeleteKey("MRD.SfxVolume");
+                    Time.timeScale = savedScale;
+                    foreach (var c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+                        if (c.name == "Settings_Canvas" || c.name == "FusionBook_Canvas") Object.DestroyImmediate(c.gameObject);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+            return ok;
+        }
+
+        // 스킬 이펙트: 스킬이 실제로 발동할 때만 OnSkillEffect가 나가고, SkillEffects가 이펙트 조각을 만들어 시간이 지나면 지운다.
+        // 적에게 걸린 디버프는 EnemyStatusFx가 지속 시간 동안 보여주고 풀리면 끈다.
+        private static bool CheckSkillEffects()
+        {
+            var dragon = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Dragon/AzureDragon.asset");  // 단일 고정 피해 액티브
+            var tortoise = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Turtle/BlackTortoise.asset"); // 방어력 감소 액티브
+            var lion = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteLion.asset");        // 기절 트리거
+            var processActive = typeof(CombatManager).GetMethod("ProcessActiveSkill", BindingFlags.NonPublic | BindingFlags.Instance);
+
+            var dummy = ScriptableObject.CreateInstance<MonsterData>();
+            dummy.baseHealth = 100000000f;
+            dummy.baseArmor = 50f;
+            dummy.healthGrowthPerRound = 1f;
+            var root = new GameObject("SmokeTest_SkillEffects");
+            bool ok = true;
+            try
+            {
+                var manager = new GameObject("Manager").AddComponent<CombatManager>();
+                manager.transform.SetParent(root.transform);
+                var fxGo = new GameObject("SkillEffects");
+                fxGo.transform.SetParent(root.transform);
+                var fx = fxGo.AddComponent<SkillEffects>();
+                fx.Initialize(manager);
+                var events = new List<SkillEffectEvent>();
+                manager.OnSkillEffect += e => events.Add(e);
+
+                var enemies = new List<EnemyUnit>();
+                for (int i = 0; i < 3; i++)
+                {
+                    var e = new GameObject("Enemy" + i).AddComponent<EnemyUnit>();
+                    e.transform.SetParent(root.transform);
+                    e.transform.position = new Vector3(0.6f * i, 0f, 1f);
+                    e.Initialize(dummy, 1);
+                    var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Object.DestroyImmediate(cube.GetComponent<Collider>());
+                    cube.transform.SetParent(e.transform, false);
+                    cube.transform.localPosition = new Vector3(0f, 0.4f, 0f);
+                    cube.transform.localScale = Vector3.one * 0.8f;
+                    manager.RegisterEnemyTarget(e);
+                    enemies.Add(e);
+                }
+
+                var dragonUnit = new GameObject("Dragon").AddComponent<BattleUnit>();
+                dragonUnit.transform.SetParent(root.transform);
+                dragonUnit.Initialize(dragon);
+                processActive.Invoke(manager, new object[] { dragonUnit });
+                ok &= LogAndCheck("청룡 액티브 발동 시 이펙트 이벤트 1회 (단일 대상, 고정 피해)",
+                    events.Count == 1 && events[0].IsActive && events[0].Targets.Count == 1 && events[0].Radius == 0f &&
+                    events[0].Type == TriggerEffectType.TrueDamage, events.Count.ToString());
+                int pieces = fxGo.GetComponentsInChildren<FxPiece>().Length;
+                bool hasBolt = fxGo.GetComponentInChildren<LineRenderer>() != null;
+                ok &= LogAndCheck("청룡 액티브 이펙트 조각 생성 (번개 줄기 포함)", pieces > 0 && hasBolt, $"조각 {pieces}, 번개 {hasBolt}");
+                ok &= LogAndCheck("청룡 이펙트 색은 스킬 지정색", SkillEffects.ColorFor(dragon.activeSkill, TriggerEffectType.TrueDamage) != SkillEffects.TrueDamageColor,
+                    SkillEffects.ColorFor(dragon.activeSkill, TriggerEffectType.TrueDamage).ToString());
+
+                // 시간이 충분히 지나면 조각이 모두 사라진다 (파티클은 끝나면 스스로 지워지는 설정인지 확인).
+                for (int i = 0; i < 80; i++)
+                    foreach (var piece in fxGo.GetComponentsInChildren<FxPiece>()) piece.Tick(0.05f);
+                ok &= LogAndCheck("4초 뒤 이펙트 조각이 모두 사라짐 (번개 그을음 포함)", fxGo.GetComponentsInChildren<FxPiece>().Length == 0,
+                    fxGo.GetComponentsInChildren<FxPiece>().Length.ToString());
+                bool burstsSelfDestroy = true;
+                foreach (var ps in fxGo.GetComponentsInChildren<ParticleSystem>())
+                    burstsSelfDestroy &= !ps.main.loop && ps.main.stopAction == ParticleSystemStopAction.Destroy;
+                ok &= LogAndCheck("불티 파티클은 한 번 터지고 스스로 지워지는 설정", burstsSelfDestroy, burstsSelfDestroy.ToString());
+
+                events.Clear();
+                var tortoiseUnit = new GameObject("Tortoise").AddComponent<BattleUnit>();
+                tortoiseUnit.transform.SetParent(root.transform);
+                tortoiseUnit.Initialize(tortoise);
+                processActive.Invoke(manager, new object[] { tortoiseUnit });
+                ok &= LogAndCheck("현무 액티브(방어력 감소) 이펙트는 범위형 (대상 3, 반지름 = 사거리)",
+                    events.Count == 1 && events[0].Targets.Count == 3 && Mathf.Approximately(events[0].Radius, tortoiseUnit.EffectiveStats.attackRange),
+                    events.Count > 0 ? $"대상 {events[0].Targets.Count}, 반지름 {events[0].Radius}" : "이벤트 없음");
+
+                // 평타만 하고 트리거가 안 터진 경우에는 이벤트가 없어야 하고, 기절이 터지면 한 번만 나간다.
+                events.Clear();
+                foreach (var e in enemies) manager.UnregisterEnemyTarget(e);
+                var lionUnit = new GameObject("Lion").AddComponent<BattleUnit>();
+                lionUnit.transform.SetParent(root.transform);
+                lionUnit.Initialize(lion);
+                manager.ProcessAttack(lionUnit);
+                ok &= LogAndCheck("사거리 안에 적이 없으면 이펙트 이벤트 없음", events.Count == 0, events.Count.ToString());
+                foreach (var e in enemies) manager.RegisterEnemyTarget(e);
+                bool stunned = false;
+                for (int i = 0; i < 300 && !stunned; i++)
+                {
+                    events.Clear();
+                    manager.ProcessAttack(lionUnit);
+                    stunned = enemies[0].IsStunned;
+                }
+                ok &= LogAndCheck("백사자 기절 발동 시 이펙트 이벤트 1회", stunned && events.Count == 1 && events[0].Type == TriggerEffectType.Stun && !events[0].IsActive,
+                    events.Count.ToString());
+
+                // 상태 표식: 기절(현무 방어력 감소도 걸려 있음) 중에는 켜지고, 풀리면 꺼진다.
+                var status = enemies[0].gameObject.AddComponent<EnemyStatusFx>();
+                status.Tick(0.016f);
+                ok &= LogAndCheck("기절·방어력 감소 중 상태 표식 켜짐", status.StunVisible && status.ShredVisible && !status.SlowVisible,
+                    $"기절 {status.StunVisible}, 방깎 {status.ShredVisible}, 둔화 {status.SlowVisible}");
+                enemies[0].ApplySlow("SmokeSlow", 30f, 1f);
+                status.Tick(0.016f);
+                ok &= LogAndCheck("둔화 중 상태 표식 켜짐", status.SlowVisible, status.SlowVisible.ToString());
+                enemies[0].TickDebuffs(30f);
+                status.Tick(0.016f);
+                ok &= LogAndCheck("디버프가 풀리면 상태 표식 꺼짐", !status.StunVisible && !status.ShredVisible && !status.SlowVisible,
+                    $"기절 {status.StunVisible}, 방깎 {status.ShredVisible}, 둔화 {status.SlowVisible}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dummy);
+            }
+            return ok;
+        }
+
+        // [테스트] 전설 소환 버튼: 재화 없이 전설 유닛 하나를 보유 목록에 넣고 필드에 배치한다.
+        private static bool CheckTestLegendSummon()
+        {
+            var database = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");
+            var go = new GameObject("SmokeTest_LegendSummon");
+            bool ok = true;
+            try
+            {
+                var game = go.AddComponent<GameManager>();
+                game.Configure(3, 3, null, null, null, null);
+                game.SetCharacterDatabase(database);
+                int goldBefore = game.Gold, gemsBefore = game.Gems;
+                bool summoned = game.TrySummonFreeOfRarity(Rarity.Legend, out var legend);
+                ok &= LogAndCheck("테스트 전설 소환 성공", summoned && legend != null && legend.rarity == Rarity.Legend,
+                    legend != null ? $"{legend.characterName} ({legend.rarity})" : "null");
+                ok &= LogAndCheck("테스트 전설 소환은 재화를 쓰지 않음", game.Gold == goldBefore && game.Gems == gemsBefore, $"{game.Gold}G {game.Gems}보석");
+                if (legend != null)
+                {
+                    ok &= LogAndCheck("테스트 전설 소환 유닛이 보유 목록에 추가됨", game.Inventory.GetCount(legend) == 1, game.Inventory.GetCount(legend).ToString());
+                    var placed = game.PlacementGrid.GetUnitAt(0, 0);
+                    ok &= LogAndCheck("테스트 전설 소환 유닛이 필드에 배치됨", placed != null && placed.Source == legend, placed != null ? placed.Source.characterName : "null");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+            return ok;
+        }
+
+        // 판매가가 "만드는 데 들어간 골드/보석"의 절반인지, 고등급일수록 크게 오르고 보석이 든 유닛은 보석도 돌려주는지 검증한다.
+        private static bool CheckSellValueByInvestment()
+        {
+            var puppy = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Puppy.asset");
+            var wolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Wolf.asset");
+            var werewolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Werewolf.asset");
+            var fox = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/NineTailedFox.asset");
+            var tiger = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteTiger.asset");
+
+            var go = new GameObject("SmokeTest_SellValue");
+            bool ok = true;
+            try
+            {
+                var game = go.AddComponent<GameManager>();
+                game.Configure(3, 3, null, null, null, null);
+
+                // 늑대 = 강아지 + 토끼 + 골드 50 -> 만드는 데 250 -> 판매 125
+                ok &= LogAndCheck("강아지 판매 = 50G, 보석 0", game.GetSellValue(puppy) == 50 && game.GetSellGems(puppy) == 0,
+                    $"{game.GetSellValue(puppy)}G/{game.GetSellGems(puppy)}");
+                ok &= LogAndCheck("늑대 판매 = (100+100+50)/2 = 125G", game.GetSellValue(wolf) == 125, game.GetSellValue(wolf).ToString());
+                ok &= LogAndCheck("등급이 오를수록 판매가 증가 (늑대 < 웨어울프 < 구미호 < 백호)",
+                    game.GetSellValue(wolf) < game.GetSellValue(werewolf) && game.GetSellValue(werewolf) < game.GetSellValue(fox)
+                    && game.GetSellValue(fox) < game.GetSellValue(tiger),
+                    $"{game.GetSellValue(wolf)} / {game.GetSellValue(werewolf)} / {game.GetSellValue(fox)} / {game.GetSellValue(tiger)}");
+                ok &= LogAndCheck("보석 조합 없는 유닛은 보석 환급 없음 (웨어울프)", game.GetSellGems(werewolf) == 0, game.GetSellGems(werewolf).ToString());
+                ok &= LogAndCheck("전설(보석 100 조합)은 보석 50 환급", game.GetSellGems(fox) == fox.fusionRecipe.gemCost / 2, game.GetSellGems(fox).ToString());
+                ok &= LogAndCheck("히든은 재료 전설의 보석까지 포함해 절반 환급", game.GetSellGems(tiger) > tiger.fusionRecipe.gemCost / 2,
+                    game.GetSellGems(tiger).ToString());
+
+                game.PlaceUnit(0, 0, fox, out var foxUnit);
+                int goldBefore = game.Gold, gemsBefore = game.Gems;
+                bool sold = game.SellUnit(foxUnit);
+                ok &= LogAndCheck("구미호 판매 시 골드와 보석 모두 지급", sold && game.Gold - goldBefore == game.GetSellValue(fox)
+                    && game.Gems - gemsBefore == game.GetSellGems(fox), $"+{game.Gold - goldBefore}G +{game.Gems - gemsBefore}보석");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+
+            return ok;
+        }
+
         // RaidPortal이 반경 안에 들어온 유닛만 목적지로 순간이동시키고, 반경 밖의 유닛은 그대로 두는지 검증한다.
         private static bool CheckRaidPortalTeleport()
         {
@@ -1010,8 +2186,8 @@ namespace MRD.EditorTools
             return ok;
         }
 
-        // RaidManager가 시작하자마자 보스를 등장시키고, 보스를 처치하면 보석을 지급하는지 검증한다.
-        // (5초 후 재등장은 RaidManager.Update가 비공개라 헤드리스 테스트에서는 직접 확인하지 않는다.)
+        // RaidManager가 (레이드 시작 라운드 설정이 없으면) 바로 보스를 등장시키고, 보스를 처치하면 보석을 지급한 뒤
+        // 대기시간 없이 다음 단계 보스를 바로 등장시키는지 검증한다.
         private static bool CheckRaidBossDeathGrantsGemsAndRespawns()
         {
             var bossTemplate = AssetDatabase.LoadAssetAtPath<MonsterData>("Assets/Data/Monsters/RaidBoss_AncientColossus.asset");
@@ -1023,6 +2199,7 @@ namespace MRD.EditorTools
             var entranceGo = new GameObject("SmokeTest_Raid_Entrance");
             var returnGo = new GameObject("SmokeTest_Raid_Return");
             var managerGo = new GameObject("SmokeTest_Raid_Manager");
+            RaidManager raidManager = null;
 
             try
             {
@@ -1035,19 +2212,35 @@ namespace MRD.EditorTools
                 var returnPortal = returnGo.AddComponent<RaidPortal>();
                 returnPortal.Setup(Vector3.zero);
 
-                var raidManager = managerGo.AddComponent<RaidManager>();
-                raidManager.Setup(game, bossTemplate, Vector3.zero, entrancePortal, returnPortal);
+                var easyConfig = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/Wave/EasyWaveConfig.asset");
+                var testConfig = Object.Instantiate(easyConfig);
+                testConfig.raidStartRound = 0; // 웨이브를 시작하지 않는 테스트라 바로 열리게 한다
 
-                ok &= LogAndCheck("레이드 보스가 시작과 함께 등장함", raidManager.CurrentBoss != null, (raidManager.CurrentBoss != null).ToString());
+                raidManager = managerGo.AddComponent<RaidManager>();
+                raidManager.Setup(game, bossTemplate, Vector3.zero, entrancePortal, returnPortal, testConfig);
+
+                var firstBoss = raidManager.CurrentBoss;
+                ok &= LogAndCheck("레이드 보스가 시작과 함께 등장함", firstBoss != null, (firstBoss != null).ToString());
 
                 int gemsBefore = game.Gems;
-                if (raidManager.CurrentBoss != null)
-                    raidManager.CurrentBoss.TakeTrueDamage(999999f);
+                float firstHealth = firstBoss != null ? firstBoss.MaxHealth : 0f;
+                if (firstBoss != null)
+                    firstBoss.TakeTrueDamage(999999f);
 
-                ok &= LogAndCheck("보스 처치 시 보석 지급됨", game.Gems > gemsBefore, game.Gems.ToString());
+                ok &= LogAndCheck("1단계 보스 처치 시 1단계 보석 지급됨", game.Gems - gemsBefore == testConfig.GetRaidGemReward(1),
+                    (game.Gems - gemsBefore).ToString());
+                var nextBoss = raidManager.CurrentBoss;
+                ok &= LogAndCheck("처치 직후 대기 없이 2단계 보스 등장", nextBoss != null && raidManager.BossLevel == 2,
+                    $"boss={(nextBoss != null)} level={raidManager.BossLevel}");
+                ok &= LogAndCheck("2단계 보스 체력이 1단계보다 높음", nextBoss != null && nextBoss.MaxHealth > firstHealth,
+                    nextBoss != null ? $"{firstHealth} -> {nextBoss.MaxHealth}" : "null");
+
+                Object.DestroyImmediate(testConfig);
             }
             finally
             {
+                if (raidManager != null && raidManager.CurrentBoss != null)
+                    Object.DestroyImmediate(raidManager.CurrentBoss.gameObject);
                 Object.DestroyImmediate(gameGo);
                 Object.DestroyImmediate(entranceGo);
                 Object.DestroyImmediate(returnGo);
@@ -1064,31 +2257,53 @@ namespace MRD.EditorTools
 
             ok &= CheckFusionRecipe("Assets/Data/Characters/Canine/Wolf.asset", "늑대",
                 new[] { ("Assets/Data/Characters/Canine/Puppy.asset", "강아지"),
-                        ("Assets/Data/Characters/Canine/Puppy.asset", "강아지") }, 50);
+                        ("Assets/Data/Characters/Misc/Rabbit.asset", "토끼") }, 50);
             ok &= CheckFusionRecipe("Assets/Data/Characters/Canine/DireWolf.asset", "다이어울프",
                 new[] { ("Assets/Data/Characters/Canine/Wolf.asset", "늑대"),
-                        ("Assets/Data/Characters/Canine/Wolf.asset", "늑대") }, 100);
+                        ("Assets/Data/Characters/Canine/Puppy.asset", "강아지") }, 100);
             ok &= CheckFusionRecipe("Assets/Data/Characters/Canine/Werewolf.asset", "웨어울프",
                 new[] { ("Assets/Data/Characters/Canine/DireWolf.asset", "다이어울프"),
-                        ("Assets/Data/Characters/Canine/DireWolf.asset", "다이어울프"),
+                        ("Assets/Data/Characters/Primate/Gorilla.asset", "고릴라"),
                         ("Assets/Data/Characters/Canine/Wolf.asset", "늑대") }, 200);
             ok &= CheckFusionRecipe("Assets/Data/Characters/Canine/NineTailedFox.asset", "구미호",
                 new[] { ("Assets/Data/Characters/Canine/Werewolf.asset", "웨어울프"),
-                        ("Assets/Data/Characters/Canine/Werewolf.asset", "웨어울프"),
-                        ("Assets/Data/Characters/Canine/DireWolf.asset", "다이어울프") }, 0);
+                        ("Assets/Data/Characters/Canine/DireWolf.asset", "다이어울프"),
+                        ("Assets/Data/Characters/Misc/Baektaek.asset", "백택") }, 0);
 
             ok &= CheckFusionRecipe("Assets/Data/Characters/Feline/WhiteTiger.asset", "백호",
                 new[] { ("Assets/Data/Characters/Feline/Taotie.asset", "도철"),
-                        ("Assets/Data/Characters/Feline/Taotie.asset", "도철"),
-                        ("Assets/Data/Characters/Turtle/Hundun.asset", "혼돈") }, 0);
+                        ("Assets/Data/Characters/Avian/Qiongqi.asset", "궁기"),
+                        ("Assets/Data/Characters/Dragon/Taowu.asset", "도올") }, 0);
+
+            ok &= CheckNoDuplicateMaterials();
 
             return ok;
         }
 
-        // 재료로 "같은 유닛 2마리"를 요구하는 조합(늑대: 강아지 2마리)이 GameManager를 통해 실제로 동작하는지 확인한다.
+        // 조합식이 단조로워지지 않도록 어떤 조합식도 같은 유닛을 두 번 이상 요구하지 않는지 확인한다.
+        private static bool CheckNoDuplicateMaterials()
+        {
+            var database = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");
+            if (database == null) return LogAndCheck("CharacterDatabase 로드(중복 재료 검사)", false, "null");
+
+            var duplicated = new List<string>();
+            foreach (var character in database.allCharacters)
+            {
+                var materials = character?.fusionRecipe?.requiredCharacters;
+                if (materials == null || materials.Length == 0) continue;
+                if (new HashSet<CharacterData>(materials).Count != materials.Length)
+                    duplicated.Add(character.characterName);
+            }
+            return LogAndCheck("같은 유닛을 중복으로 요구하는 조합식 없음", duplicated.Count == 0,
+                duplicated.Count == 0 ? "0" : string.Join(", ", duplicated));
+        }
+
+        // 재료 개수만큼 실제로 보유해야 조합되는지(재료 일부만 있으면 실패) GameManager로 확인한다.
+        // 늑대 = 강아지 + 토끼.
         private static bool CheckFuseSameMaterialTriple()
         {
             var puppy = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Puppy.asset");
+            var rabbit = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Misc/Rabbit.asset");
             var wolf = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Wolf.asset");
 
             var go = new GameObject("SmokeTest_FuseSameMaterial");
@@ -1101,21 +2316,23 @@ namespace MRD.EditorTools
                 bool fusedWithOne = false;
                 if (puppy != null && wolf != null)
                 {
-                    game.Inventory.Add(puppy, 1); // 1마리뿐이면 부족해야 한다
+                    game.Inventory.Add(puppy, 2); // 강아지만 있고 토끼가 없으면 부족해야 한다
+                    game.GrantGold(50);
                     fusedWithOne = game.TryFuseCharacter(wolf);
                 }
-                ok = LogAndCheck("같은 재료 1마리로는 조합 실패", !fusedWithOne, fusedWithOne.ToString());
+                ok = LogAndCheck("재료 일부(강아지)만으로는 조합 실패", !fusedWithOne, fusedWithOne.ToString());
 
-                bool fusedWithTwo = false;
-                if (puppy != null && wolf != null)
+                bool fusedWithAll = false;
+                if (puppy != null && rabbit != null && wolf != null)
                 {
-                    game.Inventory.Add(puppy, 1); // 총 2마리로 채움
-                    game.GrantGold(50);
-                    fusedWithTwo = game.TryFuseCharacter(wolf);
+                    game.Inventory.Add(rabbit, 1);
+                    fusedWithAll = game.TryFuseCharacter(wolf);
                 }
-                ok &= LogAndCheck("같은 재료 2마리 + 골드로 조합 성공", fusedWithTwo, fusedWithTwo.ToString());
-                ok &= LogAndCheck("조합 후 강아지 재료 전부 소모", puppy == null || game.Inventory.GetCount(puppy) == 0,
+                ok &= LogAndCheck("강아지 + 토끼 + 골드로 조합 성공", fusedWithAll, fusedWithAll.ToString());
+                ok &= LogAndCheck("조합 후 강아지 1마리만 소모", puppy == null || game.Inventory.GetCount(puppy) == 1,
                     puppy == null ? "asset missing" : game.Inventory.GetCount(puppy).ToString());
+                ok &= LogAndCheck("조합 후 토끼 소모", rabbit == null || game.Inventory.GetCount(rabbit) == 0,
+                    rabbit == null ? "asset missing" : game.Inventory.GetCount(rabbit).ToString());
                 ok &= LogAndCheck("조합 결과 늑대가 보유 목록에 추가됨", wolf == null || game.Inventory.GetCount(wolf) == 1,
                     wolf == null ? "asset missing" : game.Inventory.GetCount(wolf).ToString());
             }
@@ -1195,7 +2412,7 @@ namespace MRD.EditorTools
             return ok;
         }
 
-        // 구미호는 웨어울프 3마리 + 보석 100이 필요하다 (소환/조합 통합 검증).
+        // 구미호는 웨어울프 + 다이어울프 + 백택 + 보석 100이 필요하다 (소환/조합 통합 검증).
         private static bool CheckGameManagerSummonAndFusion(CharacterDatabase database, CharacterData werewolfData,
             CharacterData nineTailedFoxData, GachaTable goldSummon)
         {
@@ -1217,24 +2434,26 @@ namespace MRD.EditorTools
                 ok &= LogAndCheck("소환 후 골드 100 차감", game.Gold == 900, game.Gold.ToString());
                 if (summonedCharacter != null)
                 {
-                    ok &= LogAndCheck("소환된 캐릭터 등급이 노말 또는 매직",
-                        summonedCharacter.rarity == Rarity.Normal || summonedCharacter.rarity == Rarity.Magic,
+                    ok &= LogAndCheck("골드 소환은 노말 등급만 나옴",
+                        summonedCharacter.rarity == Rarity.Normal,
                         summonedCharacter.rarity.ToString());
                     ok &= LogAndCheck("소환된 캐릭터가 보유 목록에 추가됨", game.Inventory.GetCount(summonedCharacter) == 1,
                         game.Inventory.GetCount(summonedCharacter).ToString());
                 }
 
-                // 조합: 구미호는 웨어울프 2마리 + 다이어울프 1마리 + 보석 100이 필요하다.
+                // 조합: 구미호는 웨어울프 + 다이어울프 + 백택 + 보석 100이 필요하다.
                 var direWolfData = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/DireWolf.asset");
+                var baektaekData = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Misc/Baektaek.asset");
 
                 bool fusedWithoutMaterial = game.TryFuseCharacter(nineTailedFoxData);
                 ok &= LogAndCheck("재료 없이 조합 시도하면 실패", !fusedWithoutMaterial, fusedWithoutMaterial.ToString());
 
-                game.Inventory.Add(werewolfData, 2);
-                game.Inventory.Add(direWolfData, 1); // 구미호 조합 재료(웨어울프2+다이어울프1)를 보유하고 있다고 가정
+                game.Inventory.Add(werewolfData, 1);
+                game.Inventory.Add(direWolfData, 1);
+                game.Inventory.Add(baektaekData, 1); // 구미호 조합 재료(웨어울프+다이어울프+백택)를 보유하고 있다고 가정
                 bool fusedWithoutGems = game.TryFuseCharacter(nineTailedFoxData);
                 ok &= LogAndCheck("보석 없이 조합 시도하면 실패(재료는 소모 안 됨)", !fusedWithoutGems, fusedWithoutGems.ToString());
-                ok &= LogAndCheck("실패한 조합은 재료를 소모하지 않음", game.Inventory.GetCount(werewolfData) == 2, game.Inventory.GetCount(werewolfData).ToString());
+                ok &= LogAndCheck("실패한 조합은 재료를 소모하지 않음", game.Inventory.GetCount(werewolfData) == 1, game.Inventory.GetCount(werewolfData).ToString());
 
                 game.GrantGems(100);
                 bool fused = game.TryFuseCharacter(nineTailedFoxData);
@@ -1301,6 +2520,164 @@ namespace MRD.EditorTools
             finally
             {
                 Object.DestroyImmediate(go);
+            }
+
+            return ok;
+        }
+
+        // 다중 선택 시 유닛 정보창에 선택된 유닛 이름이 나열되고, 그중 하나를 누르면 그 유닛만 선택되어
+        // 단일 선택 정보창(사거리/치명타/공격속도 없이)으로 바뀌는지 검증한다.
+        private static bool CheckMultiSelectionUnitList()
+        {
+            var database = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");
+            var puppy = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Canine/Puppy.asset");
+            var tiger = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Feline/WhiteTiger.asset");
+            bool hadEventSystem = Object.FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>() != null;
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+
+            var root = new GameObject("SmokeTest_HudSelection");
+            GameObject canvas = null;
+            bool ok = true;
+            try
+            {
+                var game = root.AddComponent<GameManager>();
+                game.Configure(3, 3, null, null, null, null);
+                var selection = root.AddComponent<SelectionController>();
+                var hud = root.AddComponent<MRD.UI.GameHud>();
+                hud.Initialize(game, selection, database, null, null, null, null);
+                // 씬에 있는 다른 캔버스를 지우지 않도록, 이 HUD가 만든 캔버스만 정리 대상으로 잡는다.
+                var infoPanel = (GameObject)typeof(MRD.UI.GameHud).GetField("_unitInfoPanel", flags).GetValue(hud);
+                canvas = infoPanel.transform.root.gameObject;
+
+                var selectables = new List<Selectable>();
+                foreach (var data in new[] { puppy, tiger })
+                {
+                    var go = new GameObject("SmokeTest_HudUnit_" + data.name);
+                    go.transform.SetParent(root.transform);
+                    var unit = go.AddComponent<BattleUnit>();
+                    unit.Initialize(data);
+                    var s = go.AddComponent<Selectable>();
+                    s.Initialize(unit, null);
+                    selectables.Add(s);
+                }
+
+                typeof(SelectionController).GetMethod("SetSelection", flags).Invoke(selection, new object[] { selectables });
+
+                var hudType = typeof(MRD.UI.GameHud);
+                var listRoot = (GameObject)hudType.GetField("_selectedListRoot", flags).GetValue(hud);
+                var content = (Transform)hudType.GetField("_selectedListContent", flags).GetValue(hud);
+                var infoText = (UnityEngine.UI.Text)hudType.GetField("_unitInfoText", flags).GetValue(hud);
+
+                var names = new List<string>();
+                UnityEngine.UI.Button tigerButton = null;
+                foreach (Transform child in content)
+                {
+                    if (!child.gameObject.activeSelf) continue;
+                    var label = child.GetComponentInChildren<UnityEngine.UI.Text>().text;
+                    names.Add(label);
+                    if (label == tiger.characterName) tigerButton = child.GetComponent<UnityEngine.UI.Button>();
+                }
+                string joined = string.Join(", ", names);
+                ok &= LogAndCheck("다중 선택 시 이름 목록 표시", listRoot.activeSelf && !infoText.gameObject.activeSelf, listRoot.activeSelf.ToString());
+                ok &= LogAndCheck("목록에 선택된 유닛 이름이 모두 나열됨",
+                    names.Count == 2 && names.Contains(puppy.characterName) && names.Contains(tiger.characterName), joined);
+
+                if (tigerButton != null) tigerButton.onClick.Invoke();
+                hudType.GetMethod("RefreshUnitInfoPanel", flags).Invoke(hud, null);
+
+                ok &= LogAndCheck("목록에서 누른 유닛만 선택됨", selectables[1].IsSelected && !selectables[0].IsSelected,
+                    $"{selectables[0].IsSelected}/{selectables[1].IsSelected}");
+                ok &= LogAndCheck("단일 선택 정보창으로 전환됨", !listRoot.activeSelf && infoText.gameObject.activeSelf
+                    && infoText.text.StartsWith(tiger.characterName), infoText.text.Replace("\n", " | "));
+                ok &= LogAndCheck("단일 정보창에 사거리/치명타/공격속도 없음",
+                    !infoText.text.Contains("사거리") && !infoText.text.Contains("치명타") && !infoText.text.Contains("공격속도"),
+                    infoText.text.Replace("\n", " | "));
+
+                // 스킬 칸: 백호는 액티브 + 트리거 패시브 2개. 마우스를 올리면 툴팁이 뜨고 효과 설명이 들어 있어야 한다.
+                var skillRow = (Transform)hudType.GetField("_unitSkillRow", flags).GetValue(hud);
+                var chips = new List<MRD.UI.SkillTooltipTrigger>();
+                foreach (Transform child in skillRow)
+                    if (child.gameObject.activeSelf && child.TryGetComponent<MRD.UI.SkillTooltipTrigger>(out var chip)) chips.Add(chip);
+                ok &= LogAndCheck("백호 스킬 칸 2개 표시", chips.Count == 2, chips.Count.ToString());
+
+                if (chips.Count > 0)
+                {
+                    var tooltipRect = (RectTransform)hudType.GetField("_tooltipRect", flags).GetValue(hud);
+                    var tooltipText = (UnityEngine.UI.Text)hudType.GetField("_tooltipText", flags).GetValue(hud);
+                    var activeSkill = tiger.activeSkill;
+
+                    chips[0].OnPointerEnter(null);
+                    string tip = tooltipText.text;
+                    ok &= LogAndCheck("스킬 칸에 마우스를 올리면 툴팁 표시", tooltipRect.gameObject.activeSelf, tooltipRect.gameObject.activeSelf.ToString());
+                    ok &= LogAndCheck("툴팁에 스킬 이름과 쿨타임 설명 포함",
+                        tip.Contains(activeSkill.skillName) && tip.Contains("쿨타임"), tip.Replace("\n", " | "));
+
+                    chips[0].OnPointerExit(null);
+                    ok &= LogAndCheck("마우스가 벗어나면 툴팁 숨김", !tooltipRect.gameObject.activeSelf, tooltipRect.gameObject.activeSelf.ToString());
+
+                    if (chips.Count > 1)
+                    {
+                        chips[1].OnPointerEnter(null);
+                        ok &= LogAndCheck("트리거 패시브 툴팁에 발동 확률 포함", tooltipText.text.Contains("확률"), tooltipText.text.Replace("\n", " | "));
+                        chips[1].OnPointerExit(null);
+                    }
+                }
+
+                // HUD에서 클릭을 가로채는 건 버튼과 스킬 칸뿐이어야 한다. 글자/배경이 클릭을 막으면
+                // 그 아래(왼쪽 위 골드 줄 주변, 유닛 정보창 빈 곳)에 있는 유닛을 선택하거나 이동시킬 수 없다.
+                var blockers = new List<string>();
+                // (게임오버 화면처럼 평소 꺼져 있는 UI는 제외, 버튼 안의 글자는 버튼 영역 안이라 허용)
+                foreach (var graphic in canvas.GetComponentsInChildren<UnityEngine.UI.Graphic>(false))
+                {
+                    if (!graphic.raycastTarget) continue;
+                    bool interactive = graphic.GetComponentInParent<UnityEngine.UI.Button>() != null
+                        || graphic.GetComponentInParent<MRD.UI.SkillTooltipTrigger>() != null;
+                    if (!interactive) blockers.Add(graphic.name + "(" + graphic.GetType().Name + ")");
+                }
+                ok &= LogAndCheck("HUD 글자/배경은 클릭을 막지 않음 (버튼·스킬 칸만 클릭 대상)", blockers.Count == 0,
+                    blockers.Count == 0 ? "0" : string.Join(", ", blockers));
+
+                // 조합 대상이 많은 유닛(토끼: 4개)을 골라도 판매/조합 버튼이 전부 정보창 안에 들어와야 한다.
+                var rabbit = AssetDatabase.LoadAssetAtPath<CharacterData>("Assets/Data/Characters/Misc/Rabbit.asset");
+                var rabbitGo = new GameObject("SmokeTest_HudUnit_Rabbit");
+                rabbitGo.transform.SetParent(root.transform);
+                var rabbitUnit = rabbitGo.AddComponent<BattleUnit>();
+                rabbitUnit.Initialize(rabbit);
+                var rabbitSelectable = rabbitGo.AddComponent<Selectable>();
+                rabbitSelectable.Initialize(rabbitUnit, null);
+                selection.Select(rabbitSelectable);
+
+                var actionRow = (Transform)hudType.GetField("_unitActionRow", flags).GetValue(hud);
+                var panelRect = infoPanel.GetComponent<RectTransform>();
+                // 판매 + 창고에 보관(노말~레어만) + 조합 버튼들
+                int expectedButtons = (UnitStorage.CanStore(rabbit) ? 2 : 1) + database.FindFusionTargetsUsing(rabbit).Count;
+                int buttonCount = 0;
+                bool allInside = true;
+                var corners = new Vector3[4];
+                var panelCorners = new Vector3[4];
+                panelRect.GetWorldCorners(panelCorners);
+                foreach (Transform child in actionRow)
+                {
+                    if (!child.gameObject.activeSelf) continue;
+                    buttonCount++;
+                    ((RectTransform)child).GetWorldCorners(corners);
+                    foreach (var c in corners)
+                        if (c.x < panelCorners[0].x - 0.01f || c.x > panelCorners[2].x + 0.01f ||
+                            c.y < panelCorners[0].y - 0.01f || c.y > panelCorners[2].y + 0.01f)
+                            allInside = false;
+                }
+                ok &= LogAndCheck("토끼: 판매 + 창고 보관 + 조합 버튼 개수", buttonCount == expectedButtons, $"{buttonCount}/{expectedButtons}");
+                ok &= LogAndCheck("토끼: 모든 버튼이 정보창 안에 들어옴", allInside, allInside.ToString());
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                if (canvas != null) Object.DestroyImmediate(canvas);
+                if (!hadEventSystem)
+                {
+                    var es = Object.FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>();
+                    if (es != null) Object.DestroyImmediate(es.gameObject);
+                }
             }
 
             return ok;

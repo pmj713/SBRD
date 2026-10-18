@@ -16,9 +16,15 @@ MonoBehaviour:
   flavorText: "\uC0AC\uB098\uC6B4 \uC9D0\uC2B9\uC758 \uBAA8\uC2B5\uC744 \uD55C \uD749\uC218. \uC624\uB9CC\uD558\uACE0 \uD749\uD3EC\uD558\uB2E4."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 4653680409729610422, guid: 017001e71fab9b34dbd8c8dcefc6fac6, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  proceduralBirdFlight: 0
+  isFlying: 0
+  serpentFlightHeight: 0
+  walkGroundSpeed: 0.5795115
+  attackStyle: 2
   rarity: 4
   stats:
-    attackPower: 220
+    attackPower: 1760
     attackSpeed: 1.2
     criticalMultiplier: 1.8
     attackRange: 3
@@ -30,9 +36,12 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0, g: 0, b: 0, a: 0}
   passiveSkill:
     skillName: "\uC77C\uACA9\uD544\uC0B4"
     description: "\uD55C \uBC88\uC5D0 \uD55C \uB300\uC0C1\uC5D0\uAC8C\uB9CC \uB2FF\uC9C0\uB9CC, \uADF8\uB9CC\uD07C \uC555\uB3C4\uC801\uC73C\uB85C \uAC15\uD55C \uC77C\uACA9\uC744 \uAF42\uB294\uB2E4. \uC624\uB798 \uBC84\uD2F0\uB294 \uAC15\uB825\uD55C \uB2E8\uC77C \uB300\uC0C1(\uB808\uC774\uB4DC \uBCF4\uC2A4 \uB4F1)\uC744 \uC0C1\uB300\uD560 \uB54C \uC704\uB825\uC744 \uBC1C\uD718\uD55C\uB2E4."
@@ -40,13 +49,16 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0, g: 0, b: 0, a: 0}
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 7ad14c47fa6187c409d1eed36c61f416, type: 2}
-    - {fileID: 11400000, guid: 7ad14c47fa6187c409d1eed36c61f416, type: 2}
-    - {fileID: 11400000, guid: fd04a772ddc05c24f9ab0719baf4709e, type: 2}
+    - {fileID: 11400000, guid: 602e6ccac2563fb479a57c5e4b2664c6, type: 2}
+    - {fileID: 11400000, guid: 402c4b69cf1e66b4d80d01e73569fe70, type: 2}
     goldCost: 0
     gemCost: 100

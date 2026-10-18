@@ -15,10 +15,10 @@ MonoBehaviour:
   characterName: "\uC774\uBB34\uAE30"
   flavorText: "\uC6A9\uC774 \uB418\uC9C0 \uBABB\uD55C \uC774\uBB34\uAE30. \uC624\uB79C \uC138\uC6D4\uC744 \uAE30\uB2E4\uB824\uC654\uB2E4."
   portrait: {fileID: 0}
-  visualPrefab: {fileID: 2574823575321219669, guid: 8cd6f9f196f7e4741a6a47414a1cdc68, type: 3}
+  visualPrefab: {fileID: 853142990497312101, guid: abce0ef539c0ec3499743c15b480d830, type: 3}
   rarity: 2
   stats:
-    attackPower: 50
+    attackPower: 100
     attackSpeed: 1.1
     criticalMultiplier: 1.5
     attackRange: 2.5
@@ -46,6 +46,7 @@ MonoBehaviour:
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 322c5b3ee878b494f97f23fb1b8aedba, type: 2}
-    - {fileID: 11400000, guid: 322c5b3ee878b494f97f23fb1b8aedba, type: 2}
+    - {fileID: 11400000, guid: 7fa2a53294b7b9e4187e545d48aab2d8, type: 2}
+    - {fileID: 11400000, guid: da9eb373119a0eb47b6d326fa6e94597, type: 2}
     goldCost: 100
     gemCost: 0

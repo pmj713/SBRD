@@ -14,8 +14,8 @@ namespace MRD.Control
         [SerializeField] private Camera targetCamera;
         [SerializeField] private float clickMaxPixelRadius = 24f;
         [SerializeField] private float dragThresholdPixels = 6f;
-        [SerializeField] private float moveFormationSpacing = 1f;
-        [SerializeField] private float minUnitSeparation = 1f; // 유닛 시각 큐브 크기(0.9)보다 커야 서로 겹치지 않는다
+        [SerializeField] private float moveFormationSpacing = UnitMover.SeparationDistance;
+        [SerializeField] private float minUnitSeparation = UnitMover.SeparationDistance; // UnitMover의 밀어내기 거리와 같아야 도착 후 서로 밀지 않는다
 
         private static readonly List<Selectable> AllSelectables = new List<Selectable>();
         private readonly List<Selectable> _selected = new List<Selectable>();
@@ -71,7 +71,7 @@ namespace MRD.Control
                     var rect = BuildRect(_dragStart, end);
                     SetSelection(SelectionMath.FindInRect(AllSelectables, targetCamera, rect));
                 }
-                else if (!overUI)
+                else if (!overUI && !IsClickOnWorldButton(end))
                 {
                     var nearest = SelectionMath.FindNearest(AllSelectables, targetCamera, end, clickMaxPixelRadius);
                     SetSelection(nearest != null ? new List<Selectable> { nearest } : new List<Selectable>());
@@ -80,6 +80,16 @@ namespace MRD.Control
                 _isMouseDown = false;
                 _isDragging = false;
             }
+        }
+
+        // 강화 건물·창고 칸처럼 클릭하면 자기 창을 여는 월드 오브젝트를 누른 거라면, 유닛 선택은 건드리지 않는다
+        // (안 그러면 그 클릭이 "빈 땅 클릭"으로도 처리돼 선택이 풀리면서 방금 연 정보창이 닫힌다).
+        private bool IsClickOnWorldButton(Vector2 screenPosition)
+        {
+            if (targetCamera == null) return false;
+            var ray = targetCamera.ScreenPointToRay(screenPosition);
+            return Physics.Raycast(ray, out var hit, 1000f)
+                   && hit.collider.GetComponentInParent<MRD.Building.BuildingClickTarget>() != null;
         }
 
         private void HandleRightButton(bool overUI)
@@ -169,9 +179,16 @@ namespace MRD.Control
             return targetCamera.transform.position + targetCamera.transform.forward * 10f;
         }
 
+        /// <summary>UI(다중 선택 목록 등)에서 특정 유닛 하나만 선택 상태로 바꾼다.</summary>
+        public void Select(Selectable selectable)
+        {
+            SetSelection(selectable != null ? new List<Selectable> { selectable } : new List<Selectable>());
+        }
+
         private void SetSelection(List<Selectable> newSelection)
         {
-            foreach (var s in _selected) s.SetSelected(false);
+            // 판매/조합으로 이미 파괴된 유닛이 이전 선택에 남아 있을 수 있다.
+            foreach (var s in _selected) if (s != null) s.SetSelected(false);
             _selected.Clear();
             _selected.AddRange(newSelection);
             foreach (var s in _selected) s.SetSelected(true);

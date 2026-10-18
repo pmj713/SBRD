@@ -43,6 +43,12 @@ namespace MRD.Battle
         /// </summary>
         public event Action<BattleUnit> OnActiveSkillCast;
 
+        /// <summary>
+        /// 사거리 안에 공격할 몬스터가 있는지 (CombatManager가 등록할 때 채운다). 채워져 있으면 액티브 스킬은
+        /// 쿨타임이 다 돌아도 주위에 몬스터가 있을 때까지 아껴 뒀다가 쓴다. 비어 있으면 예전처럼 쿨타임마다 쓴다.
+        /// </summary>
+        public Func<BattleUnit, bool> HasTargetInRange;
+
         private float _activeSkillCooldownRemaining;
         private float _attackTimer;
         private UnitMover _mover; // 이동 중인 동안은 공격하지 않으려고 참조한다 (없으면 항상 공격 가능한 유닛으로 취급).
@@ -62,7 +68,9 @@ namespace MRD.Battle
 
             TickAttack(Time.deltaTime);
 
-            // 별도 조작 없이, 쿨타임이 돌 때마다 액티브 스킬을 자동으로 시전한다.
+            // 별도 조작 없이 자동으로 시전하되, 주위(사거리 안)에 몬스터가 있을 때만 쓴다.
+            // 몬스터가 없으면 쿨타임이 찬 채로 기다렸다가, 몬스터가 들어오는 즉시 쓴다.
+            if (HasTargetInRange != null && !HasTargetInRange(this)) return;
             if (TryUseActiveSkill())
                 OnActiveSkillCast?.Invoke(this);
         }

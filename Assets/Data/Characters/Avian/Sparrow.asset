@@ -16,26 +16,38 @@ MonoBehaviour:
   flavorText: "\uC5B4\uB514\uC11C\uB098 \uBCFC \uC218 \uC788\uB294 \uC791\uACE0 \uD65C\uBC1C\uD55C \uC0C8."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 8518427803787567548, guid: d204ca1ce90320d42b3e09199de3807b, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  isFlying: 1
+  serpentFlightHeight: 0
   rarity: 0
   stats:
     attackPower: 15
     attackSpeed: 1
     criticalMultiplier: 1.3
     attackRange: 2.5
+    isAreaAttack: 0
   activeSkill:
     skillName: 
     description: 
     skillType: 0
-    manaCost: 0
     cooldown: 0
+    activeEffectType: 0
+    activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
+    triggerEffectType: 0
+    triggerEffectValue: 0
   passiveSkill:
     skillName: 
     description: 
     skillType: 1
-    manaCost: 0
     cooldown: 0
+    activeEffectType: 0
+    activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
+    triggerEffectType: 0
+    triggerEffectValue: 0
   fusionRecipe:
     requiredCharacters: []
     goldCost: 0

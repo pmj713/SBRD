@@ -11,11 +11,12 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: f23615a385fd4653a2f14b9068fb9c80, type: 3}
   m_Name: RaidBoss_AncientColossus
-  m_EditorClassIdentifier:
-  monsterName: 태고의 거수
-  baseHealth: 20000
-  baseArmor: 20
+  m_EditorClassIdentifier: 
+  monsterName: "\uD0DC\uACE0\uC758 \uAC70\uC218"
+  baseHealth: 3000
+  baseArmor: 30
   healthGrowthPerRound: 1
+  armorGrowthPerRound: 0
   moveSpeed: 0
   goldReward: 0
   isBoss: 1

@@ -8,9 +8,9 @@ using MRD.Gacha;
 namespace MRD.UI
 {
     /// <summary>
-    /// 지정한 키(기본 R)로 여닫는 조합서 패널. 왼쪽에서 등급(노말~히든)을 누르면 오른쪽에
+    /// 지정한 키(기본 Tab)로 여닫는 조합서 패널 (ESC로도 닫힌다 - SettingsUI가 먼저 조합서를 닫는다). 왼쪽에서 등급(노말~히든)을 누르면 오른쪽에
     /// "재료 + 재료 = 결과" 형태로 그 등급의 조합식을 보여준다. 노말처럼 조합식이 없는 유닛은
-    /// 소환 전용 안내가 나온다.
+    /// 소환 전용 안내가 나온다. 조합식 줄을 누르면 아래 칸에 그 유닛의 능력치와 스킬이 나온다.
     /// </summary>
     public class FusionBookUI : MonoBehaviour
     {
@@ -29,12 +29,17 @@ namespace MRD.UI
             { Rarity.Hidden, "히든" },
         };
 
-        [SerializeField] private KeyCode toggleKey = KeyCode.R;
+        [SerializeField] private KeyCode toggleKey = KeyCode.Tab;
 
         private CharacterDatabase _database;
         private GameObject _panelRoot;
         private Transform _recipeListParent;
         private Text _recipeHeaderText;
+        private Text _detailText;
+        private Image _selectedRow;
+
+        private static readonly Color RowColor = new Color(0.18f, 0.19f, 0.25f, 0.95f);
+        private static readonly Color SelectedRowColor = new Color(0.32f, 0.3f, 0.18f, 0.95f);
 
         public void Initialize(CharacterDatabase database)
         {
@@ -43,9 +48,16 @@ namespace MRD.UI
             _panelRoot.SetActive(false);
         }
 
+        public bool IsOpen => _panelRoot != null && _panelRoot.activeSelf;
+
+        public void Close()
+        {
+            if (_panelRoot != null) _panelRoot.SetActive(false);
+        }
+
         private void Update()
         {
-            if (Input.GetKeyDown(toggleKey) || Input.GetKeyDown(KeyCode.Escape))
+            if (Input.GetKeyDown(toggleKey))
                 _panelRoot.SetActive(!_panelRoot.activeSelf);
         }
 
@@ -55,11 +67,13 @@ namespace MRD.UI
                 Destroy(child.gameObject);
 
             _recipeHeaderText.text = TierNames[tier];
+            _selectedRow = null;
+            _detailText.text = "조합식을 누르면 유닛 정보와 스킬이 여기에 나옵니다.";
 
             var units = GetUnits(tier);
             if (units.Count == 0)
             {
-                CreateRecipeRow("해당 등급 유닛이 아직 없습니다.");
+                CreateRecipeRow("해당 등급 유닛이 아직 없습니다.", null);
                 return;
             }
 
@@ -68,7 +82,7 @@ namespace MRD.UI
                 var recipe = unit.fusionRecipe;
                 if (recipe?.requiredCharacters == null || recipe.requiredCharacters.Length == 0)
                 {
-                    CreateRecipeRow($"{unit.characterName} : 조합식 없음 (소환 전용)");
+                    CreateRecipeRow($"{unit.characterName} : 조합식 없음 (소환 전용)", unit);
                     continue;
                 }
 
@@ -79,8 +93,38 @@ namespace MRD.UI
                 string cost = recipe.goldCost > 0 ? $"  (골드 {recipe.goldCost})"
                     : recipe.gemCost > 0 ? $"  (보석 {recipe.gemCost})" : "";
 
-                CreateRecipeRow($"{string.Join("  +  ", materialNames)}  =  {unit.characterName}{cost}");
+                CreateRecipeRow($"{string.Join("  +  ", materialNames)}  =  {unit.characterName}{cost}", unit);
             }
+        }
+
+        // 선택한 유닛의 기본 능력치와 스킬 설명을 아래 칸에 보여준다.
+        // 공격력은 강화 건물의 현재 등급 보너스를 반영한다 (스킬의 고정 피해 수치도 같은 값 기준).
+        private void ShowUnitDetail(CharacterData unit, Image row)
+        {
+            if (_selectedRow != null) _selectedRow.color = RowColor;
+            _selectedRow = row;
+            if (_selectedRow != null) _selectedRow.color = SelectedRowColor;
+
+            var stats = unit.stats;
+            var building = MRD.Building.Building.Instance;
+            float attack = stats.attackPower * (building != null ? building.GetAttackBonusMultiplier(unit.rarity) : 1f);
+
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"<b>{unit.characterName}</b>  <color=#AAAAAA>{TierNames.GetValueOrDefault(unit.rarity, unit.rarity.ToString())}</color>\n");
+            sb.Append($"공격력 {attack:0}   공격속도 {stats.attackSpeed:0.##}   사거리 {stats.attackRange:0.#}");
+            if (stats.isAreaAttack) sb.Append("   <color=#FFD966>광역 공격</color>");
+            sb.Append('\n');
+
+            bool anySkill = false;
+            foreach (var skill in new[] { unit.activeSkill, unit.passiveSkill })
+            {
+                if (!SkillText.IsShown(skill)) continue;
+                sb.Append('\n').Append(SkillText.Describe(skill, attack)).Append('\n');
+                anySkill = true;
+            }
+            if (!anySkill) sb.Append("\n<color=#AAAAAA>스킬 없음</color>");
+
+            _detailText.text = sb.ToString().TrimEnd('\n');
         }
 
         private List<CharacterData> GetUnits(Rarity rarity)
@@ -116,18 +160,36 @@ namespace MRD.UI
             _panelRoot = CreateFullScreenPanel(canvas.transform, new Color(0f, 0f, 0f, 0.5f));
 
             var mainPanel = CreateFixedPanel(_panelRoot.transform, new Color(0.1f, 0.1f, 0.13f, 0.97f),
-                new Vector2(900f, 600f), Vector2.zero);
+                new Vector2(900f, 680f), Vector2.zero);
 
-            var title = CreateText(mainPanel.transform, "조합서 (R 또는 ESC로 닫기)", new Vector2(0.5f, 1f), new Vector2(0f, -16f), 22);
+            var title = CreateText(mainPanel.transform, "조합서 (Tab 또는 ESC로 닫기)", new Vector2(0.5f, 1f), new Vector2(0f, -16f), 22);
             title.alignment = TextAnchor.UpperCenter;
 
-            var leftList = CreateVerticalList(mainPanel.transform, new Vector2(16f, -56f), new Vector2(200f, 520f));
+            var leftList = CreateVerticalList(mainPanel.transform, new Vector2(16f, -56f), new Vector2(200f, 600f));
             BuildTierList(leftList);
 
             _recipeHeaderText = CreateText(mainPanel.transform, "왼쪽에서 등급을 선택하세요", new Vector2(0f, 1f), new Vector2(240f, -56f), 20);
             _recipeHeaderText.rectTransform.sizeDelta = new Vector2(620f, 30f);
 
-            _recipeListParent = CreateVerticalList(mainPanel.transform, new Vector2(240f, -96f), new Vector2(620f, 480f));
+            // 한 등급 최대 8줄(30px) 정도라 위쪽 260px에 조합식, 그 아래에 선택한 유닛의 상세 정보(스킬 2개 설명까지)를 둔다.
+            _recipeListParent = CreateVerticalList(mainPanel.transform, new Vector2(240f, -96f), new Vector2(620f, 260f));
+
+            var detailPanel = new GameObject("UnitDetail");
+            detailPanel.transform.SetParent(mainPanel.transform, false);
+            var detailRect = detailPanel.AddComponent<RectTransform>();
+            detailRect.anchorMin = new Vector2(0f, 1f);
+            detailRect.anchorMax = new Vector2(0f, 1f);
+            detailRect.pivot = new Vector2(0f, 1f);
+            detailRect.anchoredPosition = new Vector2(240f, -364f);
+            detailRect.sizeDelta = new Vector2(620f, 300f);
+            detailPanel.AddComponent<Image>().color = new Color(0.06f, 0.06f, 0.08f, 0.95f);
+
+            _detailText = CreateText(detailPanel.transform, "", new Vector2(0f, 1f), new Vector2(10f, -8f), 14);
+            _detailText.rectTransform.sizeDelta = new Vector2(600f, 284f);
+            _detailText.supportRichText = true;
+            _detailText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _detailText.verticalOverflow = VerticalWrapMode.Truncate;
+            _detailText.text = "등급을 고른 뒤 조합식을 누르면 유닛 정보와 스킬이 여기에 나옵니다.";
         }
 
         private void BuildTierList(Transform parent)
@@ -139,10 +201,20 @@ namespace MRD.UI
             }
         }
 
-        private void CreateRecipeRow(string text)
+        // 조합식 한 줄. unit을 주면 누를 수 있는 버튼이 되어, 누르면 그 유닛의 상세 정보가 아래에 나온다.
+        private void CreateRecipeRow(string text, CharacterData unit)
         {
-            var row = CreateText(_recipeListParent, text, new Vector2(0f, 1f), Vector2.zero, 18);
-            row.rectTransform.sizeDelta = new Vector2(600f, 30f);
+            if (unit == null)
+            {
+                var row = CreateText(_recipeListParent, text, new Vector2(0f, 1f), Vector2.zero, 18);
+                row.rectTransform.sizeDelta = new Vector2(600f, 30f);
+                return;
+            }
+
+            var button = CreateListButton(_recipeListParent, "  " + text, 30f, null);
+            var image = button.GetComponent<Image>();
+            button.GetComponentInChildren<Text>().fontSize = 17;
+            button.GetComponent<Button>().onClick.AddListener(() => ShowUnitDetail(unit, image));
         }
 
         private static GameObject CreateFullScreenPanel(Transform parent, Color color)
@@ -205,10 +277,10 @@ namespace MRD.UI
             rect.sizeDelta = new Vector2(0f, height);
 
             var image = go.AddComponent<Image>();
-            image.color = new Color(0.18f, 0.19f, 0.25f, 0.95f);
+            image.color = RowColor;
 
             var button = go.AddComponent<Button>();
-            button.onClick.AddListener(onClick);
+            if (onClick != null) button.onClick.AddListener(onClick);
 
             var textGo = new GameObject("Label");
             textGo.transform.SetParent(go.transform, false);

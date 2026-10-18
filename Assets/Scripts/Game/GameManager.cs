@@ -43,7 +43,9 @@ namespace MRD.Game
         [SerializeField] private MonsterData leftBossTemplate;
         [SerializeField] private MonsterData rightBossTemplate;
 
-        // 등급별 기본 가치 - 판매가는 이 값의 SellRefundRatio 비율만큼 골드로 돌려준다.
+        // 조합식이 없는 유닛의 가치. 노말은 골드 소환 1회 가격, 그 밖의 등급은 조합식이 빠진 경우를 위한 예비값이다.
+        // 조합식이 있는 유닛은 재료 가치 + 조합 비용을 거슬러 올라가 합산한 값(GetInvestedValue)을 쓴다.
+        private const int NormalUnitValue = 100;
         private static readonly Dictionary<Rarity, int> BaseValueByRarity = new Dictionary<Rarity, int>
         {
             { Rarity.Normal, 50 },
@@ -62,6 +64,11 @@ namespace MRD.Game
         public WaveSpawner WaveSpawner => waveSpawner;
         public GachaManager GachaManager => gachaManager;
         public PlayerInventory Inventory { get; } = new PlayerInventory();
+        /// <summary>필드에서 빼 둔 노말~레어 유닛. 보관 중에도 보유(Inventory) 수에 포함되어 조합 재료로 쓰인다.</summary>
+        public UnitStorage Storage { get; } = new UnitStorage();
+
+        /// <summary>창고에 넣거나 꺼낼 때마다 발생 (창고 칸 표시 갱신용).</summary>
+        public event Action OnStorageChanged;
 
         public int Gold { get; private set; }
         public int Gems { get; private set; }
@@ -200,13 +207,65 @@ namespace MRD.Game
         }
 
         /// <summary>
+        /// [테스트용] 재화 없이 지정 등급 유닛 하나를 무작위로 소환한다 (일반 소환과 똑같이 보유 목록에 넣고 필드에 배치).
+        /// 해당 등급에 유닛이 없으면 실패한다.
+        /// </summary>
+        public bool TrySummonFreeOfRarity(Rarity rarity, out CharacterData result)
+        {
+            EnsureInitialized();
+            result = null;
+            var candidates = characterDatabase != null ? characterDatabase.GetByRarity(rarity) : null;
+            if (candidates == null || candidates.Count == 0) return false;
+
+            result = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+            Inventory.Add(result);
+            AutoPlaceIfPossible(result);
+            OnCharacterSummoned?.Invoke(result);
+            return true;
+        }
+
+        /// <summary>
         /// target의 조합 레시피(FusionRecipe)대로 재료와 재화가 충분한지 확인하고, 충분하면 소모한 뒤
         /// target을 보유 목록에 추가한다. 재료가 하나라도 부족하면 아무것도 소모하지 않고 실패한다.
         /// 재료로 소모된 유닛이 필드에 배치돼 있었다면 화면에서도 사라진다.
         /// preferredMaterialUnit을 지정하면(유닛 정보창의 "조합" 버튼처럼 특정 유닛을 클릭해서 조합한 경우),
         /// 그 유닛이 재료 중 하나와 일치할 때 다른 동일 유닛보다 그 유닛을 먼저 소모 대상으로 삼는다.
         /// </summary>
-        public bool TryFuseCharacter(CharacterData target, BattleUnit preferredMaterialUnit = null)
+        public bool TryFuseCharacter(CharacterData target, BattleUnit preferredMaterialUnit = null) =>
+            TryFuseCharacter(target, preferredMaterialUnit, false);
+
+        /// <summary>
+        /// target을 조합하는 데 모자란 것을 "웨어울프 1, 보석 30"처럼 적어서 돌려준다. 모두 충분하면 빈 문자열.
+        /// 조합식이 없으면 null.
+        /// </summary>
+        public string DescribeFusionShortage(CharacterData target)
+        {
+            EnsureInitialized();
+            var recipe = target != null ? target.fusionRecipe : null;
+            if (recipe == null || recipe.requiredCharacters == null || recipe.requiredCharacters.Length == 0) return null;
+
+            var required = new Dictionary<CharacterData, int>();
+            var order = new List<CharacterData>();
+            foreach (var material in recipe.requiredCharacters)
+            {
+                if (material == null) continue;
+                if (!required.ContainsKey(material)) { required[material] = 0; order.Add(material); }
+                required[material]++;
+            }
+
+            var missing = new List<string>();
+            foreach (var material in order)
+            {
+                int lack = required[material] - Inventory.GetCount(material);
+                if (lack > 0) missing.Add($"{material.characterName} {lack}");
+            }
+            if (Gold < recipe.goldCost) missing.Add($"골드 {recipe.goldCost - Gold}");
+            if (Gems < recipe.gemCost) missing.Add($"보석 {recipe.gemCost - Gems}");
+            return string.Join(", ", missing);
+        }
+
+        /// <param name="preferStorage">true면 재료를 창고에 보관된 유닛부터 쓴다 (창고 정보창에서 조합할 때).</param>
+        public bool TryFuseCharacter(CharacterData target, BattleUnit preferredMaterialUnit, bool preferStorage)
         {
             EnsureInitialized();
 
@@ -229,11 +288,13 @@ namespace MRD.Game
             }
             if (Gold < recipe.goldCost || Gems < recipe.gemCost) return false;
 
+            bool storageChanged = false;
             foreach (var kv in required)
             {
                 Inventory.TryConsume(kv.Key, kv.Value);
-                RemoveFieldMaterials(kv.Key, kv.Value, preferredMaterialUnit);
+                storageChanged |= RemoveMaterials(kv.Key, kv.Value, preferredMaterialUnit, preferStorage);
             }
+            if (storageChanged) OnStorageChanged?.Invoke();
 
             SpendGold(recipe.goldCost);
             SpendGems(recipe.gemCost);
@@ -244,10 +305,62 @@ namespace MRD.Game
             return true;
         }
 
-        /// <summary>조합 재료로 소모된 만큼 필드에 배치된 유닛도 제거한다 (인벤토리 수량과 화면을 일치시킨다).</summary>
-        private void RemoveFieldMaterials(CharacterData material, int count, BattleUnit preferredUnit)
+        // 조합 재료로 소모된 만큼 필드와 창고에서 유닛을 뺀다 (보유 수량과 화면/창고를 일치시킨다).
+        // preferStorage면 창고 -> 필드, 아니면 필드(지정 유닛 우선) -> 창고 순서. 창고가 바뀌었으면 true.
+        private bool RemoveMaterials(CharacterData material, int count, BattleUnit preferredUnit, bool preferStorage)
+        {
+            int fromStorage = preferStorage ? Storage.Remove(material, count) : 0;
+            int left = RemoveFieldMaterials(material, count - fromStorage, preferredUnit);
+            if (left > 0) fromStorage += Storage.Remove(material, left);
+            return fromStorage > 0;
+        }
+
+        /// <summary>
+        /// 노말~레어 유닛을 필드에서 전부 빼서 창고에 넣는다. 넣은 수를 돌려준다.
+        /// 보유 수(Inventory)는 그대로라 창고에 있는 동안에도 조합 재료로 쓸 수 있다.
+        /// </summary>
+        public int StoreAllOnField(CharacterData data)
+        {
+            EnsureInitialized();
+            if (!UnitStorage.CanStore(data)) return 0;
+
+            int stored = 0;
+            while (placementGrid.TryFindSlotOfData(data, out int x, out int y))
+            {
+                if (!RemoveUnit(x, y)) break;
+                stored++;
+            }
+            if (stored > 0)
+            {
+                Storage.Add(data, stored);
+                OnStorageChanged?.Invoke();
+            }
+            return stored;
+        }
+
+        /// <summary>창고에서 최대 amount마리를 꺼내 필드(웨이브 필드 중앙 근처)에 다시 세운다. 꺼낸 수를 돌려준다.</summary>
+        public int WithdrawFromStorage(CharacterData data, int amount)
+        {
+            EnsureInitialized();
+            int taken = Storage.Remove(data, amount);
+            for (int i = 0; i < taken; i++)
+            {
+                if (!placementGrid.TryFindEmptySlot(out int x, out int y) || !PlaceUnit(x, y, data, out _))
+                {
+                    Storage.Add(data, taken - i); // 자리가 없으면 남은 수만큼 창고에 되돌린다
+                    taken = i;
+                    break;
+                }
+            }
+            if (taken > 0) OnStorageChanged?.Invoke();
+            return taken;
+        }
+
+        /// <summary>조합 재료로 소모된 만큼 필드에 배치된 유닛을 제거한다. 필드에 없어서 못 뺀 수를 돌려준다.</summary>
+        private int RemoveFieldMaterials(CharacterData material, int count, BattleUnit preferredUnit)
         {
             int remaining = count;
+            if (remaining <= 0) return 0;
 
             if (preferredUnit != null && preferredUnit.Source == material &&
                 placementGrid.TryFindSlotOf(preferredUnit, out int px, out int py))
@@ -256,11 +369,12 @@ namespace MRD.Game
                 remaining--;
             }
 
-            for (int i = 0; i < remaining; i++)
+            while (remaining > 0 && placementGrid.TryFindSlotOfData(material, out int x, out int y))
             {
-                if (!placementGrid.TryFindSlotOfData(material, out int x, out int y)) break;
                 RemoveUnit(x, y);
+                remaining--;
             }
+            return remaining;
         }
 
         /// <summary>빈 슬롯이 있으면 해당 유닛을 필드에 자동으로 배치한다 (소환/조합으로 얻은 유닛이 바로 눈에 보이도록).</summary>
@@ -270,15 +384,59 @@ namespace MRD.Game
             PlaceUnit(x, y, data, out _);
         }
 
-        /// <summary>해당 캐릭터를 판매했을 때 돌려받는 골드(등급 기본 가치의 일정 비율)를 계산한다.</summary>
+        /// <summary>해당 캐릭터를 판매했을 때 돌려받는 골드 (만드는 데 들어간 골드의 SellRefundRatio 비율).</summary>
         public int GetSellValue(CharacterData data)
         {
             if (data == null) return 0;
-            int baseValue = BaseValueByRarity.TryGetValue(data.rarity, out var v) ? v : 0;
-            return Mathf.RoundToInt(baseValue * SellRefundRatio);
+            return Mathf.RoundToInt(GetInvestedValue(data).gold * SellRefundRatio);
         }
 
-        /// <summary>필드에 배치된 유닛을 판매한다. 슬롯에서 제거하고 가치의 일정 비율만큼 골드를 지급한다.</summary>
+        /// <summary>해당 캐릭터를 판매했을 때 돌려받는 보석 (재료까지 포함해 조합에 들어간 보석의 SellRefundRatio 비율).</summary>
+        public int GetSellGems(CharacterData data)
+        {
+            if (data == null) return 0;
+            return Mathf.FloorToInt(GetInvestedValue(data).gems * SellRefundRatio);
+        }
+
+        private readonly Dictionary<CharacterData, (int gold, int gems)> _investedValueCache =
+            new Dictionary<CharacterData, (int gold, int gems)>();
+
+        /// <summary>
+        /// 그 유닛 하나를 만드는 데 들어가는 골드/보석 총량. 조합식이 있으면 재료들의 값 + 조합 비용을 재귀로 합산하고,
+        /// 조합식이 없으면(노말 등) 소환 가격 기준 가치를 쓴다. 고등급일수록 재료가 쌓여 판매가도 크게 오른다.
+        /// </summary>
+        public (int gold, int gems) GetInvestedValue(CharacterData data) => GetInvestedValue(data, 0);
+
+        private (int gold, int gems) GetInvestedValue(CharacterData data, int depth)
+        {
+            if (data == null) return (0, 0);
+            if (_investedValueCache.TryGetValue(data, out var cached)) return cached;
+
+            var recipe = data.fusionRecipe;
+            (int gold, int gems) value;
+            if (recipe?.requiredCharacters == null || recipe.requiredCharacters.Length == 0 || depth > 16)
+            {
+                // depth 제한은 조합식이 실수로 순환 참조가 됐을 때 무한 재귀를 막기 위한 안전장치다.
+                value = data.rarity == Rarity.Normal || !BaseValueByRarity.TryGetValue(data.rarity, out var fallback)
+                    ? (NormalUnitValue, 0)
+                    : (fallback, 0);
+            }
+            else
+            {
+                value = (recipe.goldCost, recipe.gemCost);
+                foreach (var material in recipe.requiredCharacters)
+                {
+                    var materialValue = GetInvestedValue(material, depth + 1);
+                    value.gold += materialValue.gold;
+                    value.gems += materialValue.gems;
+                }
+            }
+
+            _investedValueCache[data] = value;
+            return value;
+        }
+
+        /// <summary>필드에 배치된 유닛을 판매한다. 슬롯에서 제거하고 가치의 일정 비율만큼 골드(보석이 든 유닛은 보석도)를 돌려준다.</summary>
         public bool SellUnit(BattleUnit unit)
         {
             EnsureInitialized();
@@ -287,9 +445,11 @@ namespace MRD.Game
             if (!placementGrid.TryFindSlotOf(unit, out int x, out int y)) return false;
 
             int refund = GetSellValue(unit.Source);
+            int gemRefund = GetSellGems(unit.Source);
             if (!RemoveUnit(x, y)) return false;
 
             AddGold(refund);
+            if (gemRefund > 0) AddGems(gemRefund);
             return true;
         }
 
@@ -325,7 +485,7 @@ namespace MRD.Game
 
         private void HandleMonsterKilled(EnemyUnit monster)
         {
-            AddGold(monster.Source.goldReward);
+            AddGold(waveSpawner.GetGoldReward(monster));
         }
 
         private void AddGold(int amount)

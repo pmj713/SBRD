@@ -20,8 +20,25 @@ namespace MRD.Game
     /// </summary>
     public class GameBootstrap : MonoBehaviour
     {
-        [Header("비워두면 에디터에서 기본 에셋을 자동으로 불러온다")]
+        [Header("난이도 설정 (비워두면 쉬움 난이도 EasyWaveConfig를 자동으로 불러온다)")]
+        [Tooltip("스폰 간격, 몬스터 이동속도 배율, 처치 골드 증가량, 시작 재화, 레이드 설정이 들어 있다")]
         [SerializeField] private WaveConfig waveConfig;
+
+        [Header("유닛 이동속도 (플레이 중에 바꿔도 바로 반영된다)")]
+        [SerializeField] private float unitMoveSpeed = 5f;
+
+        /// <summary>유닛 모델 배율 기본값 (에디터 도구가 걷기 보폭을 계산할 때도 같은 값을 쓴다).</summary>
+        public const float DefaultUnitVisualSize = 2.4f;
+        public const float DefaultHiddenUnitVisualSize = 3.6f;
+
+        // 오오라·충돌 반경은 이 크기(초기 유닛 크기)를 기준으로 만들어서, 실제 크기에 비례해 키운다.
+        private const float ReferenceVisualSize = 1.2f;
+
+        [Header("유닛 크기 (모델 배율). 히든은 몸집을 더 크게 키워서 한눈에 보이게 한다")]
+        [SerializeField] private float unitVisualSize = DefaultUnitVisualSize;
+        [SerializeField] private float hiddenUnitVisualSize = DefaultHiddenUnitVisualSize;
+
+        [Header("비워두면 에디터에서 기본 에셋을 자동으로 불러온다")]
         [SerializeField] private MonsterData lineMonsterTemplate;
         [SerializeField] private MonsterData bossTemplate;
         [SerializeField] private MonsterData raidBossTemplate;
@@ -29,6 +46,7 @@ namespace MRD.Game
 
         [Header("소환/조합 (비워두면 자동 로드)")]
         [SerializeField] private CharacterDatabase characterDatabase;
+        [SerializeField] private AudioLibrary audioLibrary;
         [SerializeField] private GachaTable goldSummonTable;
         [SerializeField] private GachaTable gemBasicSummonTable;
         [SerializeField] private GachaTable gemMidSummonTable;
@@ -51,10 +69,19 @@ namespace MRD.Game
         [SerializeField] private Texture2D pathTexture; // 순찰 경로를 흙길로 표시하는 반복 텍스처
         [SerializeField] private float groundTileSize = 6f; // 텍스처 한 장이 덮는 바닥 크기(월드 단위) - 작을수록 무늬가 잘다
 
-        // 보스 레이드 장소를 웨이브 지역에서 X축으로 얼마나 멀리 떨어뜨릴지 (SetupRaid, 미니맵 범위 계산에서 함께 사용).
-        private const float RaidOffsetX = 200f;
+        // 보스 레이드 장소를 웨이브 지역에서 X축으로 얼마나 떨어뜨릴지 (SetupRaid, 미니맵 범위 계산에서 함께 사용).
+        // 웨이브 바닥(50x50) 오른쪽 끝에서 10 정도만 띄워서 가까이 붙인다.
+        private const float RaidOffsetX = 50f;
 
         private GameManager _game;
+        private SkillEffects _skillEffects;
+        private static readonly Color DefaultWingWaveColor = new Color(1f, 0.5f, 0.2f);
+
+        // 인스펙터에서 유닛 이동속도를 바꾸면 이미 배치된 유닛에도 바로 적용한다.
+        private void OnValidate()
+        {
+            if (Application.isPlaying) UnitMover.SetMoveSpeedForAll(unitMoveSpeed);
+        }
 
         private void Start()
         {
@@ -73,6 +100,20 @@ namespace MRD.Game
             _game = gameGo.AddComponent<GameManager>();
             _game.Configure(gridWidth, gridHeight, waveConfig, lineMonsterTemplate, bossTemplate, bossTemplate);
             _game.SetCharacterDatabase(characterDatabase);
+            _skillEffects = new GameObject("SkillEffects").AddComponent<SkillEffects>();
+            _skillEffects.Initialize(_game.CombatManager);
+            // 스킬 이펙트는 시전 동작이 내려치는 순간에 맞춰 터뜨리고, 시전자는 스킬 발동 때 시전 동작을 한다.
+            _skillEffects.ActiveImpactDelay = caster =>
+            {
+                var motion = caster != null ? caster.GetComponent<UnitAttackMotion>() : null;
+                return motion != null ? motion.SkillStrikeDelay : 0f;
+            };
+            _game.CombatManager.OnSkillEffect += HandleSkillCastMotion;
+            // 배경음과 스킬 효과음 (효과음은 스킬 이펙트와 같은 순간에 터진다). 카메라가 레이드 장소 쪽을 보면 레이드 음악으로 바뀐다.
+            var gameAudio = gameObject.AddComponent<GameAudio>();
+            gameAudio.Initialize(audioLibrary, _game.CombatManager, _game, _skillEffects.ActiveImpactDelay,
+                () => Camera.main != null && Camera.main.transform.position.x > patrolCenterX + RaidOffsetX * 0.5f);
+            _game.CombatManager.OnAttackPerformed += HandleAttackPerformed;
 
             _game.PlacementGrid.OnUnitPlaced += HandleUnitPlaced;
             _game.WaveSpawner.OnMonsterSpawned += HandleMonsterSpawned;
@@ -80,17 +121,25 @@ namespace MRD.Game
             _game.OnGoldChanged += gold => Debug.Log($"[MRD] 골드: {gold}");
             _game.OnGameEnded += (victory, reason) => Debug.Log(victory ? $"[MRD] 승리! {reason}" : $"[MRD] 패배: {reason}");
 
-            gameObject.AddComponent<GameHud>().Initialize(_game, selectionController, characterDatabase, goldSummonTable,
+            var hud = gameObject.AddComponent<GameHud>();
+            hud.Initialize(_game, selectionController, characterDatabase, goldSummonTable,
                 gemBasicSummonTable, gemMidSummonTable, gemAdvancedSummonTable);
-            gameObject.AddComponent<FusionBookUI>().Initialize(characterDatabase);
+            var fusionBook = gameObject.AddComponent<FusionBookUI>();
+            fusionBook.Initialize(characterDatabase);
+            // ESC: 조합서가 열려 있으면 닫고, 아니면 설정창(음량, 계속하기/게임 종료)을 여닫는다.
+            gameObject.AddComponent<SettingsUI>().Initialize(gameAudio, fusionBook);
 
             SetupUpgradeBuilding();
+            SetupStorageYard(hud);
             PlaceStarterRoster();
-            SetupRaid();
+            hud.SetRaidManager(SetupRaid());
 
             _game.StartGame();
-            _game.GrantGold(500); // 소환/조합 버튼을 바로 눌러볼 수 있도록 지급하는 테스트용 시작 재화
-            _game.GrantGems(350); // 고급 조합까지 바로 시도해볼 수 있는 넉넉한 값
+            if (waveConfig != null)
+            {
+                _game.GrantGold(waveConfig.startingGold);
+                _game.GrantGems(waveConfig.startingGems);
+            }
             Debug.Log("[MRD] 게임 시작");
         }
 
@@ -133,22 +182,34 @@ namespace MRD.Game
             clickTarget.OnClicked += () => upgradeUi.Show(building);
         }
 
-        // 보스 레이드: 순찰 경로 안쪽 한 구석에 입구 포탈을 두고, 웨이브 지역과 완전히 떨어진 곳에
-        // 순찰 경로와 같은 크기의 레이드 장소를 만든다. 레이드 장소 반대쪽 구석엔 귀환 포탈을 둔다.
-        private void SetupRaid()
+        // 노말~레어 유닛 창고: 몬스터 순찰 경로 아래쪽(화면 아래) 바닥에 유닛마다 한 칸씩 깐다.
+        // 칸을 누르면 그 유닛의 창고 정보창(꺼내기/조합)이 열린다.
+        private void SetupStorageYard(GameHud hud)
+        {
+            if (characterDatabase == null) return;
+            var yard = new GameObject("StorageYard").AddComponent<StorageYard>();
+            var firstRow = new Vector3(patrolCenterX, 0f, patrolCenterZ - patrolHalfDepth - 3f);
+            yard.Build(_game, characterDatabase, firstRow);
+            yard.OnCellClicked += hud.ShowStorageEntry;
+        }
+
+        // 보스 레이드: 순찰 경로 안쪽 한 구석에 입구 포탈을 두고, 웨이브 지역 오른쪽 가까이에
+        // 순찰 경로와 같은 크기의 레이드 장소를 만든다. 보스는 레이드 장소 한가운데, 귀환 포탈은 보스 바로 앞에 둬서
+        // 레이드에 들어간 유닛이 보스를 둘러싸되 출구와 가까운 쪽부터 서고, 돌아올 땐 웨이브 지역 중앙에 내려선다.
+        private RaidManager SetupRaid()
         {
             const float margin = 2f;
-            var raidCenter = new Vector3(patrolCenterX + RaidOffsetX, 0f, patrolCenterZ); // 웨이브 지역과 겹치지 않도록 멀리 떨어뜨린다
+            const float bossToExit = 4.5f;   // 보스 중심 -> 귀환 포탈 거리
+            const float arrivalRadius = 2f;  // 보스 중심 -> 도착 유닛 거리 (기본 사거리 2.5 안쪽이라 바로 공격 가능)
 
+            var raidCenter = new Vector3(patrolCenterX + RaidOffsetX, 0f, patrolCenterZ);
             CreateFlatGround(raidCenter, patrolHalfWidth, patrolHalfDepth, new Color(0.16f, 0.12f, 0.2f));
 
             // 순찰 경로 안쪽, 오른쪽 위 구석에 입구를 둔다 (경계선에 딱 붙지 않도록 margin만큼 안쪽으로).
             var entrancePos = new Vector3(patrolCenterX + patrolHalfWidth - margin, 0f, patrolCenterZ + patrolHalfDepth - margin);
-            var entranceArrival = raidCenter + new Vector3(-patrolHalfWidth + margin, 0f, -patrolHalfDepth + margin);
-
-            // 귀환 포탈은 레이드 장소 반대쪽(오른쪽 위) 구석에 둬서 도착 지점과 겹치지 않게 한다.
-            var returnPos = raidCenter + new Vector3(patrolHalfWidth - margin, 0f, patrolHalfDepth - margin);
-            var returnArrival = entrancePos + new Vector3(-3f, 0f, 0f); // 입구 포탈에 바로 다시 안 걸리도록 살짝 떨어뜨림
+            var bossPos = raidCenter;
+            var returnPos = bossPos + new Vector3(0f, 0f, -bossToExit);
+            var waveCenter = new Vector3(patrolCenterX, 0f, patrolCenterZ);
 
             var cam = Camera.main;
 
@@ -156,16 +217,18 @@ namespace MRD.Game
             entranceGo.transform.position = entrancePos;
             UnitVisual.AttachCube(entranceGo.transform, new Color(0.6f, 0.2f, 0.9f), 1.2f);
             var entrancePortal = entranceGo.AddComponent<RaidPortal>();
-            entrancePortal.Setup(entranceArrival, cam);
+            entrancePortal.Setup(bossPos, cam, arrivalRadius, returnPos);
 
             var returnGo = new GameObject("RaidReturnPortal");
             returnGo.transform.position = returnPos;
             UnitVisual.AttachCube(returnGo.transform, new Color(0.2f, 0.8f, 0.9f), 1.2f);
             var returnPortal = returnGo.AddComponent<RaidPortal>();
-            returnPortal.Setup(returnArrival, cam);
+            returnPortal.Setup(waveCenter, cam);
 
             var raidManagerGo = new GameObject("RaidManager");
-            raidManagerGo.AddComponent<RaidManager>().Setup(_game, raidBossTemplate, raidCenter, entrancePortal, returnPortal);
+            var raidManager = raidManagerGo.AddComponent<RaidManager>();
+            raidManager.Setup(_game, raidBossTemplate, bossPos, entrancePortal, returnPortal, waveConfig);
+            return raidManager;
         }
 
         // CreateGround와 같은 방식이지만, 위치/크기/색을 지정할 수 있는 버전 (레이드 장소용).
@@ -186,19 +249,124 @@ namespace MRD.Game
             // 격자의 x/y 인덱스를 바닥(X-Z 평면) 좌표로 매핑한다. Y(높이)는 항상 0.
             // 슬롯 (0,0)이 곧 스폰 지점(순찰 경로 한가운데)이고, PlacementGrid가 그 지점에서
             // 가장 가까운 빈 슬롯을 찾아주므로 여기서는 그대로 배율만 곱해서 좌표를 옮기면 된다.
-            var pos = new Vector3(patrolCenterX + x * gridCellSize, 0f, patrolCenterZ + y * gridCellSize);
-            unit.transform.position = pos;
-            // 몬스터 큐브(일반 0.8~보스 1.4)와 크기가 비슷해 보이도록 유닛도 넉넉하게 키운다.
-            var renderer = UnitVisual.AttachVisual(unit.transform, unit.Source.visualPrefab, new Color(0.3f, 0.5f, 1f), 1.2f);
+            // 유닛은 큼직하게(일반 2.4), 히든은 그보다 더 크게(3.6) 키운다. 충돌 반경과 오오라도 몸집에 비례한다.
+            bool isHidden = unit.Source.rarity == Rarity.Hidden;
+            float size = isHidden ? hiddenUnitVisualSize : unitVisualSize;
+            float sizeRatio = size / ReferenceVisualSize;
+            float radius = UnitMover.ReferenceRadius * sizeRatio;
+
+            // 슬롯 좌표가 아니라, 웨이브 필드 중앙에서 실제로 비어 있는 가장 가까운 자리에 세운다.
+            // (유닛을 경로로 옮겨도 원래 슬롯은 "사용 중"으로 남아서, 슬롯 좌표를 쓰면 중앙이 비어 있어도 바깥쪽에 생겼다.)
+            unit.transform.position = FindFreeSpawnSpot(radius, unit.Source.isFlying);
+            var renderer = UnitVisual.AttachVisual(unit.transform, unit.Source.visualPrefab, new Color(0.3f, 0.5f, 1f), size);
 
             var mover = unit.gameObject.AddComponent<UnitMover>();
+            mover.SetMoveSpeed(unitMoveSpeed);
+            mover.SetRadius(radius);                 // 몸집만큼 다른 유닛과 떨어져 선다
+            mover.SetFlying(unit.Source.isFlying);   // 새·용처럼 나는 유닛은 지상 유닛과 부딪히지 않는다
             var selectable = unit.gameObject.AddComponent<Selectable>();
             selectable.Initialize(unit, renderer);
+
+            // 전설은 은은한 금빛 고리, 히든은 화려한 오오라를 발밑에 깐다 (몸집에 맞춰 키운다).
+            var aura = UnitAura.AttachIfNeeded(unit.transform, unit.Source);
+            if (aura != null) aura.transform.localScale = Vector3.one * sizeRatio;
+
+            // 척추 뼈(Spine00~)가 있는 뱀 모델은 머리가 지나간 S자 길을 몸통과 꼬리가 그대로 따라가게 한다.
+            var visual = unit.transform.Find("Visual");
+            if (visual != null && HasSnakeSpine(visual))
+            {
+                var serpent = visual.gameObject.AddComponent<SnakeLocomotion>();
+                serpent.Initialize(unit.transform);
+                // 용(청룡 등)은 공중에 떠서 머리에서 꼬리로 흐르는 물결을 타며 난다.
+                float flight = unit.Source.serpentFlightHeight * size; // 몸집에 비례한 높이로 뜬다
+                if (flight > 0f) serpent.EnableFlight(flight, flight * 0.4f);
+            }
+
+            // 평타 때 대상 쪽으로 돌아서 체형에 맞는 공격 동작을 한다 (뼈가 없는 모델은 몸통만 덮친다).
+            if (visual != null)
+            {
+                var attackMotion = unit.gameObject.AddComponent<UnitAttackMotion>();
+                attackMotion.Initialize(visual, mover, unit.Source.attackStyle, unit.Source.skillMotion);
+                // 주작: 날개로 홰치는 순간 공격 범위만큼 오오라 파동이 퍼진다.
+                if (attackMotion.Style == AttackStyle.WingBeat)
+                {
+                    var waveColor = unit.Source.auraColor.a > 0f ? unit.Source.auraColor : DefaultWingWaveColor;
+                    waveColor.a = 1f;
+                    attackMotion.OnStrike += m =>
+                    {
+                        if (unit == null || _skillEffects == null) return;
+                        _skillEffects.AttackWave(unit.transform.position, unit.EffectiveStats.attackRange, waveColor);
+                    };
+                }
+            }
 
             // 리깅된 모델(Animator 있음)만 이동 중에만 걷기 애니메이션이 나오도록 동기화한다.
             var animator = unit.GetComponentInChildren<Animator>();
             if (animator != null)
-                unit.gameObject.AddComponent<UnitAnimatorSync>().Initialize(animator, mover);
+                unit.gameObject.AddComponent<UnitAnimatorSync>().Initialize(animator, mover, unit.Source.walkGroundSpeed);
+
+            if (visual != null && unit.Source.proceduralBirdFlight)
+            {
+                // 주작: 클립 대신 코드로 만든 날갯짓 비행 (제자리에선 느리게, 이동 중엔 빠르게 몸을 숙이고).
+                unit.gameObject.AddComponent<BirdFlightMotion>().Initialize(mover, visual);
+            }
+            else if (isHidden && visual != null && animator != null)
+            {
+                // 히든은 멈춰 있어도 숨쉬고 고개를 돌리고 꼬리를 흔든다 (청룡은 비행 물결이 그 역할을 한다).
+                unit.gameObject.AddComponent<CreatureIdleMotion>().Initialize(mover, visual);
+            }
+
+            // 현무 등딱지의 뱀처럼, 모델에 뱀 뼈를 심어 둔 유닛은 그 뱀이 따로 꿈틀댄다.
+            if (visual != null && ShellSerpentMotion.HasSerpent(visual))
+                unit.gameObject.AddComponent<ShellSerpentMotion>().Initialize(visual);
+        }
+
+        // 웨이브 필드 중앙부터 원을 넓혀가며, 같은 층(지상/공중) 유닛과 겹치지 않는 첫 자리를 찾는다.
+        // 몬스터 순찰 경로 안쪽(경로에서 한 칸 떨어진 곳까지)만 쓴다.
+        private Vector3 FindFreeSpawnSpot(float radius, bool flying)
+        {
+            var center = new Vector3(patrolCenterX, 0f, patrolCenterZ);
+            float step = Mathf.Max(radius * 2f, UnitMover.SeparationDistance);
+            float maxX = patrolHalfWidth - 1.5f, maxZ = patrolHalfDepth - 1.5f;
+            for (int ring = 0; ring < 60; ring++)
+            {
+                float r = ring * step;
+                int count = ring == 0 ? 1 : Mathf.Max(6, Mathf.FloorToInt(2f * Mathf.PI * r / step));
+                for (int i = 0; i < count; i++)
+                {
+                    float angle = i * 2f * Mathf.PI / count;
+                    var spot = center + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * r;
+                    if (Mathf.Abs(spot.x - center.x) > maxX || Mathf.Abs(spot.z - center.z) > maxZ) continue;
+                    if (UnitMover.IsSpotFree(spot, radius, flying)) return spot;
+                }
+            }
+            return center;
+        }
+
+        private static bool HasSnakeSpine(Transform visual)
+        {
+            foreach (var t in visual.GetComponentsInChildren<Transform>())
+                if (t.name == "Spine00") return true;
+            return false;
+        }
+
+        private static void HandleSkillCastMotion(SkillEffectEvent e)
+        {
+            if (!e.IsActive || e.Caster == null) return;
+            var motion = e.Caster.GetComponent<UnitAttackMotion>();
+            if (motion == null) return;
+            Vector3? target = null;
+            if (e.Targets != null && e.Targets.Count > 0 && !(e.Targets[0] is Object o && o == null)) target = e.Targets[0].Position;
+            motion.PlaySkill(target);
+        }
+
+        private static void HandleAttackPerformed(BattleUnit attacker, Vector3 targetPosition)
+        {
+            if (attacker == null) return;
+            var motion = attacker.GetComponent<UnitAttackMotion>();
+            if (motion == null) return;
+            float speed = attacker.EffectiveStats.attackSpeed;
+            motion.Play(targetPosition, speed > 0f ? 1f / speed : 1f);
         }
 
         private void HandleMonsterSpawned(EnemyUnit enemy)
@@ -208,7 +376,8 @@ namespace MRD.Game
             float size = isBoss ? 1.4f : 0.8f;
 
             UnitVisual.AttachCube(enemy.transform, color, size);
-            enemy.gameObject.AddComponent<EnemyUnitView>().Setup(enemy, BuildPatrolPath(), enemy.Source.moveSpeed);
+            enemy.gameObject.AddComponent<EnemyUnitView>().Setup(enemy, BuildPatrolPath(), enemy.Source.moveSpeed, waveConfig);
+            enemy.gameObject.AddComponent<EnemyStatusFx>();
         }
 
         // 첫 꼭짓점(왼쪽 위)이 스폰 지점이 된다 (EnemyUnitView는 항상 corners[0]에서 출발한다).
@@ -350,7 +519,7 @@ namespace MRD.Game
         private void AutoLoadMissingReferences()
         {
             if (waveConfig == null)
-                waveConfig = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/Wave/PlaytestWaveConfig.asset");
+                waveConfig = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/Wave/EasyWaveConfig.asset");
             if (lineMonsterTemplate == null)
                 lineMonsterTemplate = AssetDatabase.LoadAssetAtPath<MonsterData>("Assets/Data/Monsters/LineMonster_Basic.asset");
             if (bossTemplate == null)
@@ -363,21 +532,11 @@ namespace MRD.Game
                 groundTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Textures/Environment/Grass.png");
             if (pathTexture == null)
                 pathTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Textures/Environment/Dirt.png");
+            if (audioLibrary == null)
+                audioLibrary = AssetDatabase.LoadAssetAtPath<AudioLibrary>("Assets/Data/Audio/AudioLibrary.asset");
 
-            if (starterRoster.Count == 0)
-            {
-                string[] paths =
-                {
-                    "Assets/Data/Characters/Canine/Puppy.asset",
-                    "Assets/Data/Characters/Canine/Werewolf.asset",
-                    "Assets/Data/Characters/Feline/WhiteTiger.asset",
-                };
-                foreach (var path in paths)
-                {
-                    var data = AssetDatabase.LoadAssetAtPath<CharacterData>(path);
-                    if (data != null) starterRoster.Add(data);
-                }
-            }
+            // 시작 유닛은 따로 주지 않는다 (난이도 설정의 시작 골드로 직접 소환해서 시작 - 밸런스 기준).
+            // 테스트용으로 특정 유닛을 들고 시작하고 싶으면 인스펙터의 starterRoster에 넣으면 된다.
 
             if (characterDatabase == null)
                 characterDatabase = AssetDatabase.LoadAssetAtPath<CharacterDatabase>("Assets/Data/CharacterDatabase.asset");

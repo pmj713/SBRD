@@ -16,37 +16,52 @@ MonoBehaviour:
   flavorText: "\uB0A8\uCABD\uC744 \uC218\uD638\uD558\uB294 \uC0AC\uBC29\uC2E0. \uBD89\uC740 \uBD88\uAF43\uC758 \uB0A0\uAC1C\uB85C \uD558\uB298\uC744 \uAC00\uB978\uB2E4."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 1637574555899223751, guid: eab292138e2939b4fa11b0c5dc041487, type: 3}
+  auraColor: {r: 1, g: 0.38, b: 0.12, a: 1}
+  proceduralBirdFlight: 1
+  isFlying: 1
+  serpentFlightHeight: 0
+  walkGroundSpeed: 0
+  attackStyle: 10
+  skillMotion: 0
   rarity: 5
   stats:
-    attackPower: 60
+    attackPower: 1080
     attackSpeed: 1.3
     criticalMultiplier: 2
-    attackRange: 4.5
+    attackRange: 5.5
     isAreaAttack: 1
   activeSkill:
     skillName: "\uBD88\uC0AC\uC870\uC758 \uBD88\uAF43"
     description: "\uB113\uC740 \uBC94\uC704\uC5D0 \uBD88\uC0AC\uC870\uC758 \uD654\uC5FC\uC744 \uC3DF\uC544\uBD80\uC5B4, \uC0AC\uAC70\uB9AC \uC548\uC758 \uBAA8\uB4E0 \uC801\uC5D0\uAC8C \uBC29\uC5B4\uB825\uC744 \uBB34\uC2DC\uD558\uB294 \uD53C\uD574(\uACF5\uACA9\uB825\uC758 300%)\uB97C \uC785\uD78C\uB2E4."
     skillType: 0
-    cooldown: 30
+    cooldown: 3
     activeEffectType: 0
     activeEffectValue: 3
+    activeSingleTarget: 0
+    activeVisual: 1
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 1, g: 0.45, b: 0.15, a: 1}
   passiveSkill:
-    skillName: "\uC7AC\uC0DD\uC758 \uAE43\uD138"
-    description: "\uD3C9\uD0C0 \uC801\uC911 \uC2DC \uC77C\uC815 \uD655\uB960\uB85C \uC2A4\uC2A4\uB85C\uB97C \uCE58\uC720\uD558\uB294 \uAE43\uD138\uC744 \uD769\uBFCC\uB9B0\uB2E4."
+    skillName: "\uC5C5\uD654\uC758 \uBD88\uC528"
+    description: "\uD3C9\uD0C0\uC5D0 \uB9DE\uC740 \uC801\uB9C8\uB2E4 30% \uD655\uB960\uB85C \uBD88\uC528\uAC00 \uC62E\uACA8\uBD99\uC5B4, \uBC29\uC5B4\uB825\uC744 \uBB34\uC2DC\uD558\uB294 \uD53C\uD574(\uACF5\uACA9\uB825\uC758 50%)\uB97C \uCD94\uAC00\uB85C \uC785\uD78C\uB2E4. \uD3C9\uD0C0\uAC00 \uBC94\uC704 \uACF5\uACA9\uC774\uB77C \uC5EC\uB7EC \uC801\uC5D0\uAC8C \uB3D9\uC2DC\uC5D0 \uD130\uC9C4\uB2E4."
     skillType: 2
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
-    triggerChancePercent: 15
+    activeSingleTarget: 0
+    activeVisual: 0
+    triggerChancePercent: 30
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 1, g: 0.45, b: 0.15, a: 1}
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 8e1f420441439a04296aad1a17de0790, type: 2}
-    - {fileID: 11400000, guid: 8e1f420441439a04296aad1a17de0790, type: 2}
-    - {fileID: 11400000, guid: 8106d874ecb2e5447a4083921a14183b, type: 2}
+    - {fileID: 11400000, guid: 935e59fa7e6c1d642835ff313c7c0f00, type: 2}
+    - {fileID: 11400000, guid: 4cf5535f1dd8e654b9f2f5f10c423148, type: 2}
     goldCost: 0
     gemCost: 300

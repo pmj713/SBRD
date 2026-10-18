@@ -16,9 +16,12 @@ MonoBehaviour:
   flavorText: "\uB0A0\uAC1C\uC5D0\uC11C \uBD88\uAF43\uC744 \uD769\uB0A0\uB9AC\uBA70 \uD65C\uACF5\uD558\uB294 \uC2E0\uBE44\uD55C \uB9E4."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 5151438861441157847, guid: 71265b5a899fb7f499e095c44733dd16, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  isFlying: 1
+  serpentFlightHeight: 0
   rarity: 2
   stats:
-    attackPower: 50
+    attackPower: 100
     attackSpeed: 1.1
     criticalMultiplier: 1.5
     attackRange: 2.5
@@ -30,6 +33,7 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
@@ -40,12 +44,14 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: aaa79a3288543de43a57f839bfa5e086, type: 2}
-    - {fileID: 11400000, guid: aaa79a3288543de43a57f839bfa5e086, type: 2}
+    - {fileID: 11400000, guid: e5f0d81efa4b34e418ec3f60ff15c729, type: 2}
+    - {fileID: 11400000, guid: 2d09df2bcc1b4aa48a6f662b7f77fd73, type: 2}
     goldCost: 100
     gemCost: 0

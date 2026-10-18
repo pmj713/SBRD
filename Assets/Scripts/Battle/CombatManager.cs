@@ -18,9 +18,32 @@ namespace MRD.Battle
         private readonly List<BattleUnit> _allies = new List<BattleUnit>();
         private readonly List<IDamageable> _enemyTargets = new List<IDamageable>();
 
+        /// <summary>평타가 실제로 대상에게 들어갈 때마다 발생 (공격자, 대상 위치). 공격 동작 연출용이며 판정에는 영향 없음.
+        /// 광역 공격은 맞은 대상 중 첫 번째 위치를 넘긴다. 피해를 주기 전에 알리므로 이번 공격에 죽는 대상도 위치가 맞다.</summary>
+        public event System.Action<BattleUnit, Vector3> OnAttackPerformed;
+
+        /// <summary>스킬이 실제로 발동할 때마다 발생 (화면 이펙트용, 판정에는 영향 없음).</summary>
+        public event System.Action<SkillEffectEvent> OnSkillEffect;
+
+        private void RaiseSkillEffect(BattleUnit caster, SkillData skill, TriggerEffectType type, bool isActive,
+            List<IDamageable> targets, bool area)
+        {
+            if (OnSkillEffect == null) return;
+            OnSkillEffect(new SkillEffectEvent
+            {
+                Caster = caster,
+                Skill = skill,
+                Type = type,
+                IsActive = isActive,
+                Targets = targets,
+                Radius = area ? Mathf.Max(0f, caster.EffectiveStats.attackRange) : 0f,
+            });
+        }
+
         public void RegisterAlly(BattleUnit unit)
         {
             _allies.Add(unit);
+            unit.HasTargetInRange = attacker => FindTarget(attacker) != null;
             unit.OnAttack += ProcessAttack;
             unit.OnActiveSkillCast += ProcessActiveSkill;
         }
@@ -28,6 +51,7 @@ namespace MRD.Battle
         public void UnregisterAlly(BattleUnit unit)
         {
             _allies.Remove(unit);
+            unit.HasTargetInRange = null;
             unit.OnAttack -= ProcessAttack;
             unit.OnActiveSkillCast -= ProcessActiveSkill;
         }
@@ -52,6 +76,7 @@ namespace MRD.Battle
                 var targets = FindAllTargetsInRange(attacker);
                 if (targets.Count == 0) return;
 
+                OnAttackPerformed?.Invoke(attacker, targets[0].Position);
                 foreach (var target in targets)
                     ApplyHit(attacker, target, damage);
             }
@@ -60,18 +85,22 @@ namespace MRD.Battle
                 var target = FindTarget(attacker);
                 if (target == null) return;
 
+                OnAttackPerformed?.Invoke(attacker, target.Position);
                 ApplyHit(attacker, target, damage);
             }
+
+            // 디버프 트리거(기절/방어력 감소/둔화)는 평타 한 번에 한 번만 굴리고, 터지면 사거리 안의 모든 적에게 건다.
+            TryRollDebuffTrigger(attacker);
         }
 
-        private static void ApplyHit(BattleUnit attacker, IDamageable target, float damage)
+        private void ApplyHit(BattleUnit attacker, IDamageable target, float damage)
         {
             target.TakePhysicalDamage(damage);
-            TryRollTriggerSkill(attacker, target);
+            TryRollDamageTrigger(attacker, target);
         }
 
         /// <summary>
-        /// 액티브 스킬이 자동 발동했을 때(BattleUnit.OnActiveSkillCast) 사거리 안의 모든 대상에게
+        /// 액티브 스킬이 자동 발동했을 때(BattleUnit.OnActiveSkillCast) 사거리 안의 대상에게
         /// activeEffectType에 따른 효과를 적용한다. 이름이 비어있는 플레이스홀더 스킬은
         /// 애초에 BattleUnit.TryUseActiveSkill에서 걸러지므로 여기까지 오지 않는다.
         /// </summary>
@@ -80,42 +109,75 @@ namespace MRD.Battle
             var skill = attacker.Source.activeSkill;
             if (skill == null) return;
 
-            var targets = FindAllTargetsInRange(attacker);
-            foreach (var target in targets)
+            // 디버프는 항상 사거리 안의 모든 적에게 건다.
+            if (SkillData.IsDebuff(skill.activeEffectType))
             {
-                switch (skill.activeEffectType)
-                {
-                    case TriggerEffectType.ArmorShred:
-                        target.ReduceArmor(skill.activeEffectValue);
-                        break;
-                    case TriggerEffectType.Stun:
-                        target.ApplyStun(skill.activeEffectValue);
-                        break;
-                    default:
-                        target.TakeTrueDamage(attacker.EffectiveStats.attackPower * skill.activeEffectValue);
-                        break;
-                }
+                var inRange = FindAllTargetsInRange(attacker);
+                ApplyDebuffToAll(inRange, skill, skill.activeEffectType, skill.activeEffectValue);
+                RaiseSkillEffect(attacker, skill, skill.activeEffectType, true, inRange, true);
+                return;
             }
+
+            // 피해 스킬 중 단일 대상 스킬은 평타와 같은 기준(사거리 안에서 가장 먼저 들어온 적) 하나에게만 쓴다.
+            List<IDamageable> targets;
+            if (skill.activeSingleTarget)
+            {
+                var single = FindTarget(attacker);
+                targets = single != null ? new List<IDamageable> { single } : new List<IDamageable>();
+            }
+            else
+            {
+                targets = FindAllTargetsInRange(attacker);
+            }
+
+            // 이펙트 위치를 남기려고 피해 전에 알린다 (마지막 일격에 죽은 대상도 그 자리에 이펙트가 뜨게).
+            RaiseSkillEffect(attacker, skill, skill.activeEffectType, true, targets, !skill.activeSingleTarget);
+            foreach (var target in targets)
+                target.TakeTrueDamage(attacker.EffectiveStats.attackPower * skill.activeEffectValue);
         }
 
-        // 트리거 패시브(평타 시 % 확률 발동)는 스킬 데이터의 triggerEffectType에 따라 다른 효과를 낸다.
-        private static void TryRollTriggerSkill(BattleUnit attacker, IDamageable target)
+        // 피해형 트리거 패시브(평타 적중 시 % 확률로 고정 피해)는 맞은 대상마다 따로 굴린다.
+        private void TryRollDamageTrigger(BattleUnit attacker, IDamageable target)
         {
             var skill = attacker.Source.passiveSkill;
             if (skill == null || skill.skillType != SkillType.Trigger) return;
+            if (SkillData.IsDebuff(skill.triggerEffectType)) return;
             if (Random.Range(0f, 100f) >= skill.triggerChancePercent) return;
 
-            switch (skill.triggerEffectType)
+            RaiseSkillEffect(attacker, skill, skill.triggerEffectType, false, new List<IDamageable> { target }, false);
+            target.TakeTrueDamage(attacker.EffectiveStats.attackPower * 0.5f);
+        }
+
+        // 디버프형 트리거 패시브는 평타 한 번에 한 번만 굴리고, 터지면 사거리 안의 모든 적에게 건다 (범위형).
+        private void TryRollDebuffTrigger(BattleUnit attacker)
+        {
+            var skill = attacker.Source.passiveSkill;
+            if (skill == null || skill.skillType != SkillType.Trigger) return;
+            if (!SkillData.IsDebuff(skill.triggerEffectType)) return;
+            if (Random.Range(0f, 100f) >= skill.triggerChancePercent) return;
+
+            var inRange = FindAllTargetsInRange(attacker);
+            ApplyDebuffToAll(inRange, skill, skill.triggerEffectType, skill.triggerEffectValue);
+            RaiseSkillEffect(attacker, skill, skill.triggerEffectType, false, inRange, true);
+        }
+
+        // 스킬 이름을 출처로 넘겨서, 같은 스킬끼리는 겹치지 않고 다른 스킬끼리만 겹치게 한다 (EnemyUnit이 출처별로 관리).
+        private static void ApplyDebuffToAll(List<IDamageable> targets, SkillData skill, TriggerEffectType type, float value)
+        {
+            foreach (var target in targets)
             {
-                case TriggerEffectType.ArmorShred:
-                    target.ReduceArmor(skill.triggerEffectValue);
-                    break;
-                case TriggerEffectType.Stun:
-                    target.ApplyStun(skill.triggerEffectValue);
-                    break;
-                default:
-                    target.TakeTrueDamage(attacker.EffectiveStats.attackPower * 0.5f);
-                    break;
+                switch (type)
+                {
+                    case TriggerEffectType.ArmorShred:
+                        target.ApplyArmorShred(skill.skillName, value, skill.debuffDuration);
+                        break;
+                    case TriggerEffectType.Stun:
+                        target.ApplyStun(skill.skillName, value);
+                        break;
+                    case TriggerEffectType.Slow:
+                        target.ApplySlow(skill.skillName, value, skill.debuffDuration);
+                        break;
+                }
             }
         }
 

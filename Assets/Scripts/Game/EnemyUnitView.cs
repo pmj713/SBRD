@@ -12,14 +12,17 @@ namespace MRD.Game
         private EnemyUnit _enemy;
         private Vector3[] _corners;
         private float _speed;
+        private WaveConfig _config;
         private float _perimeter;
         private float _distanceTraveled;
 
-        public void Setup(EnemyUnit enemy, Vector3[] pathCorners, float speed)
+        /// <param name="config">지정하면 config.monsterSpeedMultiplier를 매 프레임 곱한다 (플레이 중 조절 즉시 반영).</param>
+        public void Setup(EnemyUnit enemy, Vector3[] pathCorners, float speed, WaveConfig config = null)
         {
             _enemy = enemy;
             _corners = pathCorners;
             _speed = Mathf.Max(0.01f, speed);
+            _config = config;
             _perimeter = ComputePerimeter(pathCorners);
             _distanceTraveled = 0f; // 항상 같은 스폰 지점(경로의 첫 꼭짓점)에서 출발한다
 
@@ -30,7 +33,8 @@ namespace MRD.Game
         {
             if (_enemy == null || _enemy.IsDead || _enemy.IsStunned) return;
 
-            _distanceTraveled += _speed * Time.deltaTime;
+            float multiplier = _config != null ? Mathf.Max(0f, _config.monsterSpeedMultiplier) : 1f;
+            _distanceTraveled += _speed * multiplier * _enemy.SpeedMultiplier * Time.deltaTime; // 둔화 디버프 반영
             if (_perimeter > 0f)
                 _distanceTraveled %= _perimeter;
 

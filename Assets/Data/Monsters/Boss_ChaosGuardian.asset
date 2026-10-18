@@ -13,9 +13,10 @@ MonoBehaviour:
   m_Name: Boss_ChaosGuardian
   m_EditorClassIdentifier: 
   monsterName: "\uD63C\uB3C8\uC758 \uD30C\uC218\uAFBC"
-  baseHealth: 3000
-  baseArmor: 15
-  healthGrowthPerRound: 1.05
-  moveSpeed: 8
+  baseHealth: 700
+  baseArmor: 20
+  healthGrowthPerRound: 1.042
+  armorGrowthPerRound: 3
+  moveSpeed: 2
   goldReward: 150
   isBoss: 1

@@ -15,27 +15,34 @@ MonoBehaviour:
   characterName: "\uC544\uAE30\uBC40"
   flavorText: "\uC544\uC9C1 \uC791\uACE0 \uC5EC\uB9B0 \uBC40\uC774\uC9C0\uB9CC \uB208\uBE5B\uB9CC\uC740 \uB9E4\uC12D\uB2E4."
   portrait: {fileID: 0}
-  visualPrefab: {fileID: 5686093320799108049, guid: e2547d269caa8464bbafb1c50a577c08, type: 3}
+  visualPrefab: {fileID: 853142990497312101, guid: 282ccac94422e1a4fbe466d7d12f719f, type: 3}
   rarity: 0
   stats:
     attackPower: 15
     attackSpeed: 1
     criticalMultiplier: 1.3
     attackRange: 2.5
+    isAreaAttack: 0
   activeSkill:
     skillName: 
     description: 
     skillType: 0
-    manaCost: 0
     cooldown: 0
+    activeEffectType: 0
+    activeEffectValue: 0
     triggerChancePercent: 0
+    triggerEffectType: 0
+    triggerEffectValue: 0
   passiveSkill:
     skillName: 
     description: 
     skillType: 1
-    manaCost: 0
     cooldown: 0
+    activeEffectType: 0
+    activeEffectValue: 0
     triggerChancePercent: 0
+    triggerEffectType: 0
+    triggerEffectValue: 0
   fusionRecipe:
     requiredCharacters: []
     goldCost: 0

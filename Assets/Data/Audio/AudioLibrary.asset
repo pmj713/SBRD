@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6aefde61df36aa0448a165af8297c0ec, type: 3}
+  m_Name: AudioLibrary
+  m_EditorClassIdentifier: Assembly-CSharp::MRD.Game.AudioLibrary
+  battleBgm: {fileID: 8300000, guid: 8d9ae21cc0850f0469d6ee41c8021ea7, type: 3}
+  raidBgm: {fileID: 0}
+  fireStorm: {fileID: 8300000, guid: 901d5be2aa352834380972d729cef774, type: 3}
+  thunderStrike: {fileID: 8300000, guid: 925990765e807df4fb5698134403923b, type: 3}
+  iceField: {fileID: 8300000, guid: 788b852352260a7438950cfcbcd5151d, type: 3}
+  earthCrack: {fileID: 8300000, guid: 5da1dfa9846503049ad6b293b44009d5, type: 3}
+  stunHit: {fileID: 8300000, guid: 73e97ce966191054bae9ddc3fac6649b, type: 3}
+  armorBreak: {fileID: 8300000, guid: d873ad5d2bb0c2348bf6ae998ab50fb2, type: 3}
+  magicHit: {fileID: 0}
+  bgmVolume: 0.2
+  sfxVolume: 0.8

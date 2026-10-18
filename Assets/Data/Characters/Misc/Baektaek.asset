@@ -16,9 +16,14 @@ MonoBehaviour:
   flavorText: "\uC138\uC0C1 \uBAA8\uB4E0 \uC0AC\uBB3C\uACFC \uC815\uB839\uC758 \uC774\uCE58\uB97C \uC548\uB2E4\uB294 \uC804\uC124 \uC18D \uD770 \uC2E0\uC218. \uD574\uD0DC\uB4E4\uC758 \uC9C0\uD61C\uAC00 \uADF9\uC5D0 \uB2EC\uD574 \uB9C8\uCE68\uB0B4 \uB9CC\uBB3C\uC744 \uD1B5\uB2EC\uD55C \uC874\uC7AC\uB85C \uC2B9\uD654\uD588\uB2E4."
   portrait: {fileID: 0}
   visualPrefab: {fileID: 7762435353074796077, guid: 662477afa23713249ab8fd2aa70560e0, type: 3}
+  auraColor: {r: 0, g: 0, b: 0, a: 0}
+  proceduralBirdFlight: 0
+  isFlying: 0
+  serpentFlightHeight: 0
+  walkGroundSpeed: 0.7059276
   rarity: 3
   stats:
-    attackPower: 85
+    attackPower: 280
     attackSpeed: 1.15
     criticalMultiplier: 1.6
     attackRange: 2.5
@@ -30,23 +35,29 @@ MonoBehaviour:
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
+    activeSingleTarget: 0
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0, g: 0, b: 0, a: 0}
   passiveSkill:
-    skillName: 
-    description: 
-    skillType: 0
+    skillName: "\uC9C4\uC2E4\uC758 \uB208"
+    description: "\uB9CC\uBB3C\uC758 \uC57D\uC810\uC744 \uAFF0\uB6AB\uC5B4 \uBCF4\uC544, \uC8FC\uBCC0 \uC801\uB4E4\uC758 \uBC29\uC5B4\uAC00 \uD5C8\uC220\uD574\uC9C4\uB2E4."
+    skillType: 2
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
-    triggerChancePercent: 0
-    triggerEffectType: 0
-    triggerEffectValue: 0
+    activeSingleTarget: 0
+    triggerChancePercent: 20
+    triggerEffectType: 1
+    triggerEffectValue: 25
+    debuffDuration: 4
+    effectColor: {r: 1, g: 0.95, b: 0.7, a: 1}
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 285f973dd252d41428f448b2553645d3, type: 2}
-    - {fileID: 11400000, guid: 285f973dd252d41428f448b2553645d3, type: 2}
-    - {fileID: 11400000, guid: 285f973dd252d41428f448b2553645d3, type: 2}
+    - {fileID: 11400000, guid: bd7ecb16525748f4da10184344f8fcc6, type: 2}
+    - {fileID: 11400000, guid: 16ab1d4af2389d649bc53d4b29040a0e, type: 2}
     goldCost: 200
     gemCost: 0

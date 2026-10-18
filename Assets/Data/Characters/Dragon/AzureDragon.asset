@@ -15,38 +15,53 @@ MonoBehaviour:
   characterName: "\uCCAD\uB8E1"
   flavorText: "\uB3D9\uCABD\uC744 \uC218\uD638\uD558\uB294 \uC0AC\uBC29\uC2E0. \uD3ED\uD48D\uC744 \uBAB0\uACE0 \uB2E4\uB2C8\uB294 \uD478\uB978 \uC6A9."
   portrait: {fileID: 0}
-  visualPrefab: {fileID: 220415984392387135, guid: b4f87f3df031b324badb49e727b33912, type: 3}
+  visualPrefab: {fileID: 854370069399766526, guid: 8c1663f2e588e3a4bb2beca28d5c4e71, type: 3}
+  auraColor: {r: 0.25, g: 0.75, b: 1, a: 1}
+  proceduralBirdFlight: 0
+  isFlying: 1
+  serpentFlightHeight: 0.25
+  walkGroundSpeed: 0
+  attackStyle: 9
+  skillMotion: 0
   rarity: 5
   stats:
-    attackPower: 150
+    attackPower: 2700
     attackSpeed: 1.3
     criticalMultiplier: 2
-    attackRange: 2.5
+    attackRange: 3.5
     isAreaAttack: 0
   activeSkill:
-    skillName: "\uD3ED\uD48D \uBE0C\uB808\uC2A4"
-    description: "\uC804\uBC29 \uC9C1\uC120 \uBC94\uC704\uC5D0 \uAC15\uB825\uD55C \uB1CC\uC804\uC758 \uC228\uACB0\uC744 \uB0B4\uBFDC\uB294\uB2E4."
+    skillName: "\uB1CC\uB8E1\uC758 \uC77C\uACA9"
+    description: "\uC0AC\uAC70\uB9AC \uC548\uC5D0\uC11C \uAC00\uC7A5 \uBA3C\uC800 \uB4E4\uC5B4\uC628 \uC801 \uD558\uB098\uC5D0\uAC8C \uBCBC\uB77D\uC744 \uB0B4\uB9AC\uAF42\uC544, \uBC29\uC5B4\uB825\uC744 \uBB34\uC2DC\uD558\uB294 \uD53C\uD574(\uACF5\uACA9\uB825\uC758 600%)\uB97C \uC785\uD78C\uB2E4. \uBCF4\uC2A4\xB7\uB808\uC774\uB4DC\uC5D0 \uAC15\uD558\uB2E4."
     skillType: 0
-    cooldown: 30
+    cooldown: 3
     activeEffectType: 0
-    activeEffectValue: 0
+    activeEffectValue: 6
+    activeSingleTarget: 1
+    activeVisual: 2
     triggerChancePercent: 0
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0.5, g: 0.8, b: 1, a: 1}
   passiveSkill:
     skillName: "\uC6A9\uC758 \uAC00\uD638"
-    description: "\uD3C9\uD0C0 \uC801\uC911 \uC2DC \uC77C\uC815 \uD655\uB960\uB85C \uBC29\uC5B4\uB825\uC744 \uBB34\uC2DC\uD558\uB294 \uBC88\uAC1C \uCD94\uAC00 \uD0C0\uACA9\uC744 \uAC00\uD55C\uB2E4."
+    description: "\uD3C9\uD0C0 \uC801\uC911 \uC2DC 30% \uD655\uB960\uB85C \uB300\uC0C1\uC5D0\uAC8C \uBC88\uAC1C\uAC00 \uB5A8\uC5B4\uC838, \uBC29\uC5B4\uB825\uC744 \uBB34\uC2DC\uD558\uB294 \uD53C\uD574(\uACF5\uACA9\uB825\uC758 50%)\uB97C \uCD94\uAC00\uB85C \uC785\uD78C\uB2E4."
     skillType: 2
     cooldown: 0
     activeEffectType: 0
     activeEffectValue: 0
-    triggerChancePercent: 15
+    activeSingleTarget: 0
+    activeVisual: 0
+    triggerChancePercent: 30
     triggerEffectType: 0
     triggerEffectValue: 0
+    debuffDuration: 4
+    effectColor: {r: 0.5, g: 0.8, b: 1, a: 1}
   fusionRecipe:
     requiredCharacters:
     - {fileID: 11400000, guid: 8106d874ecb2e5447a4083921a14183b, type: 2}
-    - {fileID: 11400000, guid: 8106d874ecb2e5447a4083921a14183b, type: 2}
-    - {fileID: 11400000, guid: 4cf5535f1dd8e654b9f2f5f10c423148, type: 2}
+    - {fileID: 11400000, guid: ea42a4a2f2296c04d801b11707ebe58c, type: 2}
+    - {fileID: 11400000, guid: 935e59fa7e6c1d642835ff313c7c0f00, type: 2}
     goldCost: 0
     gemCost: 300
