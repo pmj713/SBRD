@@ -211,19 +211,17 @@ namespace MRD.Game
             var returnPos = bossPos + new Vector3(0f, 0f, -bossToExit);
             var waveCenter = new Vector3(patrolCenterX, 0f, patrolCenterZ);
 
-            var cam = Camera.main;
-
             var entranceGo = new GameObject("RaidEntrancePortal");
             entranceGo.transform.position = entrancePos;
             UnitVisual.AttachCube(entranceGo.transform, new Color(0.6f, 0.2f, 0.9f), 1.2f);
             var entrancePortal = entranceGo.AddComponent<RaidPortal>();
-            entrancePortal.Setup(bossPos, cam, arrivalRadius, returnPos);
+            entrancePortal.Setup(bossPos, arrivalRadius, returnPos);
 
             var returnGo = new GameObject("RaidReturnPortal");
             returnGo.transform.position = returnPos;
             UnitVisual.AttachCube(returnGo.transform, new Color(0.2f, 0.8f, 0.9f), 1.2f);
             var returnPortal = returnGo.AddComponent<RaidPortal>();
-            returnPortal.Setup(waveCenter, cam);
+            returnPortal.Setup(waveCenter);
 
             var raidManagerGo = new GameObject("RaidManager");
             var raidManager = raidManagerGo.AddComponent<RaidManager>();

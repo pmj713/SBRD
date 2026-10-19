@@ -18,21 +18,19 @@ namespace MRD.Game
         [SerializeField] private float triggerRadius = 1.5f;
 
         private Vector3 _teleportTarget;
-        private Camera _followCamera;
         private float _arrivalRadius;
         private Vector3 _preferredPoint;
 
         public float TriggerRadius => triggerRadius;
 
         /// <summary>
-        /// 목적지와, 순간이동 시 함께 시점을 옮겨줄 카메라(선택)를 지정한다.
+        /// 목적지를 지정한다. 카메라는 따라 옮기지 않는다(시점은 플레이어가 직접 옮긴다).
         /// arrivalRadius > 0이면 목적지를 중심으로 그 반지름의 원 위부터 빈자리를 찾고(예: 보스를 둘러싸게),
         /// preferredPoint를 주면 그 지점과 가까운 자리부터 채운다(예: 레이드 출구 쪽).
         /// </summary>
-        public void Setup(Vector3 teleportTarget, Camera followCamera = null, float arrivalRadius = 0f, Vector3? preferredPoint = null)
+        public void Setup(Vector3 teleportTarget, float arrivalRadius = 0f, Vector3? preferredPoint = null)
         {
             _teleportTarget = teleportTarget;
-            _followCamera = followCamera;
             _arrivalRadius = Mathf.Max(0f, arrivalRadius);
             _preferredPoint = preferredPoint ?? teleportTarget;
         }
@@ -44,7 +42,6 @@ namespace MRD.Game
         public void Tick(IReadOnlyList<BattleUnit> units)
         {
             float radiusSqr = triggerRadius * triggerRadius;
-            bool teleportedAny = false;
 
             foreach (var unit in units)
             {
@@ -53,12 +50,7 @@ namespace MRD.Game
 
                 unit.transform.position = FindArrivalSpot(unit, units);
                 unit.GetComponent<UnitMover>()?.Stop(); // 이동 명령이 남아있으면 포탈 위치로 계속 되돌아오려 하므로 멈춘다
-                teleportedAny = true;
             }
-
-            // 유닛이 이동한 만큼 카메라도 그대로 따라가서, 포탈을 넘어간 곳을 바로 볼 수 있게 한다.
-            if (teleportedAny && _followCamera != null)
-                _followCamera.transform.position += _teleportTarget - transform.position;
         }
 
         // 목적지 둘레의 원(반지름을 SeparationDistance씩 늘려가며) 위 후보 자리 중에서, 다른 유닛과 겹치지 않고
