@@ -8,12 +8,13 @@ namespace MRD.UI
     /// <summary>
     /// ESC로 여닫는 설정창. 배경음·효과음 음량을 조절하고(바로 적용, 다음 실행에도 유지), 계속하기/게임 종료를 고른다.
     /// 열려 있는 동안은 게임을 멈춘다 (Time.timeScale = 0).
-    /// 조합서가 열려 있을 때 ESC를 누르면 설정창 대신 조합서를 먼저 닫는다.
+    /// 조합서나 강화시설 창이 열려 있을 때 ESC를 누르면 설정창 대신 그 창을 먼저 닫는다.
     /// </summary>
     public class SettingsUI : MonoBehaviour
     {
         private GameAudio _audio;
         private FusionBookUI _fusionBook;
+        private BuildingUpgradeUI _upgradeUi; // 설정창보다 나중에 만들어져서 ESC를 누를 때 찾아둔다
         private GameObject _panelRoot;
         private Slider _bgmSlider, _sfxSlider;
         private Text _bgmValue, _sfxValue;
@@ -35,6 +36,12 @@ namespace MRD.UI
             if (_fusionBook != null && _fusionBook.IsOpen)
             {
                 _fusionBook.Close();
+                return;
+            }
+            if (_upgradeUi == null) _upgradeUi = FindAnyObjectByType<BuildingUpgradeUI>();
+            if (_upgradeUi != null && _upgradeUi.IsOpen)
+            {
+                _upgradeUi.Hide();
                 return;
             }
             Toggle();
@@ -119,7 +126,7 @@ namespace MRD.UI
             scaler.referenceResolution = new Vector2(1280f, 720f);
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            // 화면 전체를 어둡게 덮어서 뒤쪽 클릭을 막는다.
+            // 화면 전체를 어둡게 덮어서 뒤쪽 클릭을 막고, 창 바깥을 누르면 닫는다.
             _panelRoot = new GameObject("SettingsRoot");
             _panelRoot.transform.SetParent(canvasGo.transform, false);
             var rootRect = _panelRoot.AddComponent<RectTransform>();
@@ -127,6 +134,7 @@ namespace MRD.UI
             rootRect.anchorMax = Vector2.one;
             rootRect.offsetMin = rootRect.offsetMax = Vector2.zero;
             _panelRoot.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
+            _panelRoot.AddComponent<ClickOutsideToClose>().OnClickedOutside = Close;
 
             var panel = new GameObject("Panel");
             panel.transform.SetParent(_panelRoot.transform, false);

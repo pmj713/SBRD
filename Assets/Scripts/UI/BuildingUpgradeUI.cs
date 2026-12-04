@@ -42,6 +42,8 @@ namespace MRD.UI
         private Text _messageText;
         private readonly List<GradeRow> _rows = new List<GradeRow>();
 
+        public bool IsOpen => _panel != null && _panel.activeSelf;
+
         public void Initialize(GameManager game)
         {
             _game = game;
@@ -125,8 +127,18 @@ namespace MRD.UI
             const float rowHeight = 50f;
             float panelHeight = 130f + grades.Length * rowHeight;
 
+            // 화면 전체 배경: 뒤쪽 클릭을 막고, 창 바깥을 누르면 닫는다. 이 배경을 창 on/off 스위치로 쓴다.
+            var root = new GameObject("BuildingUpgradeRoot");
+            root.transform.SetParent(parent, false);
+            var rootRect = root.AddComponent<RectTransform>();
+            rootRect.anchorMin = Vector2.zero;
+            rootRect.anchorMax = Vector2.one;
+            rootRect.offsetMin = rootRect.offsetMax = Vector2.zero;
+            root.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.35f);
+            root.AddComponent<ClickOutsideToClose>().OnClickedOutside = Hide;
+
             var panelGo = new GameObject("BuildingUpgradePanel");
-            panelGo.transform.SetParent(parent, false);
+            panelGo.transform.SetParent(root.transform, false);
 
             var rect = panelGo.AddComponent<RectTransform>();
             rect.anchorMin = new Vector2(0.5f, 0.5f);
@@ -138,7 +150,7 @@ namespace MRD.UI
             var image = panelGo.AddComponent<Image>();
             image.color = new Color(0.08f, 0.08f, 0.1f, 0.92f);
 
-            var titleText = CreateText(panelGo.transform, "건물 강화", new Vector2(0.5f, 1f), new Vector2(0f, -16f));
+            var titleText = CreateText(panelGo.transform, "강화시설", new Vector2(0.5f, 1f), new Vector2(0f, -16f));
             titleText.alignment = TextAnchor.UpperCenter;
             titleText.fontSize = 22;
 
@@ -155,7 +167,7 @@ namespace MRD.UI
 
             CreateButton(panelGo.transform, "닫기", new Vector2(0.5f, 0f), new Vector2(0f, 16f), 120f, Hide, out _);
 
-            _panel = panelGo;
+            _panel = root;
             _panel.SetActive(false);
         }
 

@@ -158,6 +158,7 @@ namespace MRD.UI
 
             // 화면 전체를 살짝 어둡게 깔아서 모달처럼 보이게 하고, 이 오브젝트를 패널 on/off 스위치로 쓴다.
             _panelRoot = CreateFullScreenPanel(canvas.transform, new Color(0f, 0f, 0f, 0.5f));
+            _panelRoot.AddComponent<ClickOutsideToClose>().OnClickedOutside = Close; // 창 바깥을 누르면 닫는다
 
             var mainPanel = CreateFixedPanel(_panelRoot.transform, new Color(0.1f, 0.1f, 0.13f, 0.97f),
                 new Vector2(900f, 680f), Vector2.zero);

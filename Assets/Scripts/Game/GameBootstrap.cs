@@ -68,6 +68,16 @@ namespace MRD.Game
         [SerializeField] private Texture2D groundTexture; // 섬 윗면을 덮는 반복 풀밭 텍스처
         [SerializeField] private Texture2D pathTexture; // 순찰 경로를 흙길로 표시하는 반복 텍스처
         [SerializeField] private float groundTileSize = 6f; // 텍스처 한 장이 덮는 바닥 크기(월드 단위) - 작을수록 무늬가 잘다
+        [SerializeField] private Shader groundBlendShader; // 풀밭과 흙길을 경계 없이 섞어 칠하는 셰이더 (MRD/GroundBlend)
+        [SerializeField] private float pathHalfWidth = 1.2f; // 흙길 반폭 - 가장자리는 노이즈로 흔들리며 번진다
+
+        [Header("섬 장식 (비워두면 자동 로드, 없는 것은 건너뛴다) - 모델은 바닥 Y=0, 중심 원점, 게임 크기로 맞춰뒀다")]
+        [SerializeField] private GameObject pillarAModel;      // 붉은 부적 바위 기둥 (높이 4)
+        [SerializeField] private GameObject pillarBModel;      // 푸른 부적 쌍봉 기둥 (높이 3)
+        [SerializeField] private GameObject rockRoundModel;
+        [SerializeField] private GameObject rockAngularModel;
+        [SerializeField] private GameObject rockFlatModel;     // 납작 돌 무더기
+        [SerializeField] private GameObject centerBedrockModel; // 유닛 배치 중심에 묻는 암반 (지름 7, 두께 1)
 
         // 보스 레이드 장소를 웨이브 지역에서 X축으로 얼마나 떨어뜨릴지 (SetupRaid, 미니맵 범위 계산에서 함께 사용).
         // 웨이브 바닥(50x50) 오른쪽 끝에서 10 정도만 띄워서 가까이 붙인다.
@@ -75,6 +85,7 @@ namespace MRD.Game
 
         private GameManager _game;
         private SkillEffects _skillEffects;
+        private bool _pathPaintedOnGround; // 섬 바닥 셰이더가 흙길까지 칠했으면 순찰 경로 판을 따로 깔지 않는다
         private static readonly Color DefaultWingWaveColor = new Color(1f, 0.5f, 0.2f);
 
         // 인스펙터에서 유닛 이동속도를 바꾸면 이미 배치된 유닛에도 바로 적용한다.
@@ -90,6 +101,7 @@ namespace MRD.Game
 #endif
             SetupCamera();
             DrawPatrolPathVisual();
+            PlaceDecorations();
             var selectionController = gameObject.AddComponent<SelectionController>();
             gameObject.AddComponent<CameraEdgePan>();
             gameObject.AddComponent<CameraZoom>();
@@ -400,6 +412,8 @@ namespace MRD.Game
         // 대신 이미 검증된 큐브 프리미티브 4개(네 변)를 바닥에 눕혀서 테두리를 만든다.
         private void DrawPatrolPathVisual()
         {
+            if (_pathPaintedOnGround) return;
+
             float xMin = patrolCenterX - patrolHalfWidth;
             float xMax = patrolCenterX + patrolHalfWidth;
             float zMin = patrolCenterZ - patrolHalfDepth;
@@ -442,6 +456,8 @@ namespace MRD.Game
         // 크기가 width x depth인 면에 텍스처가 groundTileSize마다 한 번씩 반복되도록 타일링한 조명 받는 재질.
         private Material CreateTiledMaterial(Texture2D texture, float width, float depth)
         {
+            // 2D 템플릿 프로젝트라 이미지가 스프라이트(Clamp)로 임포트되면 첫 칸 밖이 가장자리 픽셀로 늘어나 줄무늬가 된다.
+            texture.wrapMode = TextureWrapMode.Repeat;
             var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             var material = new Material(shader)
             {
@@ -493,7 +509,7 @@ namespace MRD.Game
             renderer.material = new Material(shader) { color = new Color(0.22f, 0.28f, 0.22f) };
         }
 
-        // 순찰 경로 중심에 섬 본체를 놓는다. 모델 자체를 윗면 Y=0, 순찰 경로보다 사방 6 넓은 40x36으로 맞춰뒀다.
+        // 순찰 경로 중심에 섬 본체를 놓는다. 모델 자체를 윗면 Y=0, 순찰 경로보다 사방 6 넓은 40x36에, 창고가 있는 -Z 쪽만 6 더 늘려 40x42로 맞춰뒀다.
         private void CreateIsland()
         {
             var center = new Vector3(patrolCenterX, 0f, patrolCenterZ);
@@ -502,7 +518,11 @@ namespace MRD.Game
             if (groundTexture == null) return;
 
             // 섬 윗면은 텍스처 한 장이 40x36 전체에 늘어나 유닛에 비해 무늬가 너무 크다.
-            // 모델에서 윗면 안쪽을 살짝 내려뒀으니, 그 위를 잘게 반복되는 풀밭 평면으로 덮는다 (가장자리는 섬 풀 테두리 밑으로 들어간다).
+            // 모델에서 윗면(테두리 풀 포함)을 Y=0으로 평평하게 펴고 "IslandTop" 재질 칸으로 분리해뒀으니,
+            // 그 칸에 풀밭/흙길 섞는 바닥 셰이더를 직접 입혀 풀밭이 섬 가장자리 끝까지 이어지게 한다.
+            if (pathTexture != null && PaintIslandTop(island, center)) return;
+
+            // 셰이더나 IslandTop 칸이 없으면 예전처럼 잘게 반복되는 풀밭 평면을 위에 덮는다.
             const float width = 39f, depth = 35f;
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             ground.name = "IslandGround";
@@ -510,7 +530,136 @@ namespace MRD.Game
             ground.transform.localScale = new Vector3(width / 10f, 1f, depth / 10f); // 기본 10x10 평면 기준 스케일 환산
             var collider = ground.GetComponent<Collider>();
             if (collider != null) Destroy(collider);
-            ground.GetComponent<Renderer>().material = CreateTiledMaterial(groundTexture, width, depth);
+
+            var minCorner = new Vector2(center.x - width / 2f, center.z - depth / 2f);
+            var blended = pathTexture != null ? CreateBlendedGroundMaterial(minCorner, new Vector2(width, depth)) : null;
+            _pathPaintedOnGround = blended != null;
+            ground.GetComponent<Renderer>().material = blended != null ? blended : CreateTiledMaterial(groundTexture, width, depth);
+        }
+
+        // 섬 위 장식: 순찰 경로 네 모서리 바로 바깥에 바위 기둥(A/B 엇갈려), 유닛 배치 중심에 암반,
+        // 테두리 풀밭과 경로 안쪽 가장자리에 바위를 흩어둔다. 위치는 순찰 경로 중심/크기 기준이라 경로를 바꿔도 따라간다.
+        // 강화 건물(경로 왼쪽 바깥 가운데), 창고(경로 아래쪽 바깥), 레이드 입구(경로 안쪽 오른쪽 위)는 피했다.
+        private void PlaceDecorations()
+        {
+            var c = new Vector3(patrolCenterX, 0f, patrolCenterZ);
+            float w = patrolHalfWidth, d = patrolHalfDepth;
+            const float cornerOut = 2.8f;
+
+            PlaceProp(pillarAModel, c + new Vector3(-w - cornerOut, 0f, d + cornerOut), 20f);
+            PlaceProp(pillarBModel, c + new Vector3(w + cornerOut, 0f, d + cornerOut), 140f);
+            PlaceProp(pillarBModel, c + new Vector3(-w - cornerOut, 0f, -d - cornerOut), 260f);
+            PlaceProp(pillarAModel, c + new Vector3(w + cornerOut, 0f, -d - cornerOut), 75f);
+
+            // 두께 1인 암반을 윗면이 바닥보다 아주 살짝 높게(0.08) 묻어서 유닛이 그 위에 서 있는 것처럼 보이게 한다.
+            PlaceProp(centerBedrockModel, c + new Vector3(0f, -0.92f, 0f), 0f);
+
+            // 테두리 풀밭 (경로 바깥)
+            PlaceProp(rockRoundModel, c + new Vector3(-w - 4.5f, 0f, 5f), 30f);
+            PlaceProp(rockRoundModel, c + new Vector3(w + 4.6f, 0f, -6f), 200f);
+            PlaceProp(rockRoundModel, c + new Vector3(5f, 0f, d + 3.8f), 110f);
+            PlaceProp(rockRoundModel, c + new Vector3(-9f, 0f, d + 3.5f), 300f);
+            PlaceProp(rockAngularModel, c + new Vector3(-w - 4.3f, 0f, -7f), 15f);
+            PlaceProp(rockAngularModel, c + new Vector3(w + 4.4f, 0f, 6f), 170f);
+            PlaceProp(rockAngularModel, c + new Vector3(-3f, 0f, d + 4f), 250f);
+            PlaceProp(rockFlatModel, c + new Vector3(w + 3.5f, 0f, -1f), 60f);
+            PlaceProp(rockFlatModel, c + new Vector3(-w - 3.5f, 0f, 10f), 330f);
+
+            // 경로 안쪽 가장자리 (유닛 배치 중심과 레이드 입구에서 떨어진 곳)
+            PlaceProp(rockFlatModel, c + new Vector3(-10f, 0f, d - 3f), 140f);
+            PlaceProp(rockFlatModel, c + new Vector3(10f, 0f, -d + 3f), 220f);
+            PlaceProp(rockFlatModel, c + new Vector3(-7f, 0f, -d + 3f), 10f);
+        }
+
+        private static void PlaceProp(GameObject model, Vector3 position, float yaw)
+        {
+            if (model == null) return;
+            var prop = Instantiate(model, position, Quaternion.Euler(0f, yaw, 0f));
+            prop.name = model.name;
+        }
+
+        // 섬 모델의 "IslandTop" 재질 칸을 바닥 셰이더 재질로 바꾼다. 바꾼 칸이 하나라도 있으면 true.
+        private bool PaintIslandTop(GameObject island, Vector3 center)
+        {
+            // 섬 윗면(40x36, 창고 쪽인 -Z로만 6 더 늘림)보다 살짝 넉넉하게
+            const float halfWidth = 20.5f, halfDepth = 18.5f, southExtension = 6f;
+            var material = CreateBlendedGroundMaterial(new Vector2(center.x - halfWidth, center.z - halfDepth - southExtension),
+                new Vector2(halfWidth * 2f, halfDepth * 2f + southExtension));
+            if (material == null) return false;
+
+            bool painted = false;
+            foreach (var renderer in island.GetComponentsInChildren<Renderer>())
+            {
+                var materials = renderer.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    if (materials[i] == null || !materials[i].name.StartsWith("IslandTop")) continue;
+                    materials[i] = material;
+                    painted = true;
+                }
+                renderer.sharedMaterials = materials;
+            }
+            _pathPaintedOnGround = painted;
+            return painted;
+        }
+
+        // 풀밭 위에 순찰 경로를 따라 흙길을 섞어 칠하는 재질. 셰이더를 못 찾으면 null (흙길 판을 따로 까는 방식으로 돌아간다).
+        private Material CreateBlendedGroundMaterial(Vector2 minCorner, Vector2 size)
+        {
+            var shader = groundBlendShader != null ? groundBlendShader : Shader.Find("MRD/GroundBlend");
+            if (shader == null || !shader.isSupported) return null;
+
+            groundTexture.wrapMode = TextureWrapMode.Repeat;
+            pathTexture.wrapMode = TextureWrapMode.Repeat;
+            var material = new Material(shader);
+            material.SetTexture("_GrassTex", groundTexture);
+            material.SetTexture("_DirtTex", pathTexture);
+            material.SetTexture("_MaskTex", BuildPathMask(minCorner, size));
+            material.SetFloat("_TileSize", groundTileSize);
+            material.SetVector("_MaskRect", new Vector4(minCorner.x, minCorner.y, size.x, size.y));
+            return material;
+        }
+
+        // 바닥 영역(minCorner부터 size만큼)에서 순찰 경로 직사각형 테두리까지의 거리로 흙길 정도(0~1)를 굽는다.
+        // 가장자리는 퍼린 노이즈로 흔들고 부드럽게 번지게 해서, 자로 그은 직선 대신 사람이 밟아 다진 길처럼 보이게 한다.
+        private Texture2D BuildPathMask(Vector2 minCorner, Vector2 size)
+        {
+            const int width = 512;
+            const float feather = 0.45f; // 흙 -> 풀로 넘어가는 폭의 절반
+            int height = Mathf.Max(1, Mathf.RoundToInt(width * size.y / size.x));
+            var pixels = new byte[width * height];
+
+            for (int y = 0; y < height; y++)
+            {
+                float wz = minCorner.y + (y + 0.5f) / height * size.y;
+                for (int x = 0; x < width; x++)
+                {
+                    float wx = minCorner.x + (x + 0.5f) / width * size.x;
+
+                    // 직사각형 테두리까지의 거리 (안/밖 모두 양수, 바깥 모서리는 둥글게)
+                    float dx = Mathf.Abs(wx - patrolCenterX) - patrolHalfWidth;
+                    float dz = Mathf.Abs(wz - patrolCenterZ) - patrolHalfDepth;
+                    float outside = new Vector2(Mathf.Max(dx, 0f), Mathf.Max(dz, 0f)).magnitude;
+                    float inside = Mathf.Min(Mathf.Max(dx, dz), 0f);
+                    float dist = Mathf.Abs(outside + inside);
+
+                    float wobble = (Mathf.PerlinNoise(wx * 0.35f + 11.3f, wz * 0.35f + 7.1f) - 0.5f) * 0.9f
+                                 + (Mathf.PerlinNoise(wx * 1.7f + 3.7f, wz * 1.7f + 19.2f) - 0.5f) * 0.35f;
+                    float edge = pathHalfWidth + wobble;
+                    float amount = 1f - Mathf.SmoothStep(0f, 1f, (dist - (edge - feather)) / (2f * feather));
+                    pixels[y * width + x] = (byte)(Mathf.Clamp01(amount) * 255f);
+                }
+            }
+
+            var mask = new Texture2D(width, height, TextureFormat.R8, false, true)
+            {
+                name = "PathMask",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            mask.SetPixelData(pixels, 0);
+            mask.Apply(false, true);
+            return mask;
         }
 
 #if UNITY_EDITOR
@@ -530,6 +679,14 @@ namespace MRD.Game
                 groundTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Textures/Environment/Grass.png");
             if (pathTexture == null)
                 pathTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Textures/Environment/Dirt.png");
+            if (groundBlendShader == null)
+                groundBlendShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Shaders/GroundBlend.shader");
+            if (pillarAModel == null) pillarAModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/PillarA.glb");
+            if (pillarBModel == null) pillarBModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/PillarB.glb");
+            if (rockRoundModel == null) rockRoundModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/RockRound.glb");
+            if (rockAngularModel == null) rockAngularModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/RockAngular.glb");
+            if (rockFlatModel == null) rockFlatModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/RockFlatCluster.glb");
+            if (centerBedrockModel == null) centerBedrockModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Environment/Props/CenterBedrock.glb");
             if (audioLibrary == null)
                 audioLibrary = AssetDatabase.LoadAssetAtPath<AudioLibrary>("Assets/Data/Audio/AudioLibrary.asset");
 

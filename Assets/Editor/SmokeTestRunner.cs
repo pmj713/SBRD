@@ -2132,7 +2132,7 @@ namespace MRD.EditorTools
                     && game.GetSellValue(fox) < game.GetSellValue(tiger),
                     $"{game.GetSellValue(wolf)} / {game.GetSellValue(werewolf)} / {game.GetSellValue(fox)} / {game.GetSellValue(tiger)}");
                 ok &= LogAndCheck("보석 조합 없는 유닛은 보석 환급 없음 (웨어울프)", game.GetSellGems(werewolf) == 0, game.GetSellGems(werewolf).ToString());
-                ok &= LogAndCheck("전설(보석 100 조합)은 보석 50 환급", game.GetSellGems(fox) == fox.fusionRecipe.gemCost / 2, game.GetSellGems(fox).ToString());
+                ok &= LogAndCheck("전설은 조합 보석의 절반 환급", game.GetSellGems(fox) == fox.fusionRecipe.gemCost / 2, game.GetSellGems(fox).ToString());
                 ok &= LogAndCheck("히든은 재료 전설의 보석까지 포함해 절반 환급", game.GetSellGems(tiger) > tiger.fusionRecipe.gemCost / 2,
                     game.GetSellGems(tiger).ToString());
 

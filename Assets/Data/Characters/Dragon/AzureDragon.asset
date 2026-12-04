@@ -64,4 +64,4 @@ MonoBehaviour:
     - {fileID: 11400000, guid: ea42a4a2f2296c04d801b11707ebe58c, type: 2}
     - {fileID: 11400000, guid: 935e59fa7e6c1d642835ff313c7c0f00, type: 2}
     goldCost: 0
-    gemCost: 300
+    gemCost: 180
